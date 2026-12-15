@@ -36,7 +36,7 @@ class Md5Test {
                     "d174ab98d277d9f5a5611c2c9f419d9f",
             "1234567890".repeat(8) to "57edf4a22be3c955ac49da2e2107b67a",
         )
-        for ((text, hash) in expected)
+        for ([text, hash] in expected)
             assertEquals(hash, md5(text), text)
     }
 

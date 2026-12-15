@@ -127,7 +127,7 @@ class LastFmClientTest {
             // A suspended API key says nothing against the songs, they are kept
             26 to LastFmResult.Refused(26),
         )
-        for ((code, result) in results) {
+        for ([code, result] in results) {
             val client = client("""{"error":$code,"message":""}""", HttpStatusCode.Forbidden)
 
             assertEquals(result, client.scrobble("sk", listOf(track)))

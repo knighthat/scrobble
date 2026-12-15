@@ -273,7 +273,7 @@ internal class LastFmClient(
             setBody(
                 FormDataContent(
                     parameters {
-                        signed.forEach { (name, value) -> append(name, value) }
+                        signed.forEach { [name, value] -> append(name, value) }
                         append("api_sig", signature(signed))
                         // Not part of the signature
                         append("format", "json")

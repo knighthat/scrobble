@@ -46,7 +46,7 @@ class ListenBrainzLiveTest {
 
     @Test
     fun aRealTokenSignsIn() = runBlocking<Unit> {
-        val (token) = require("LISTENBRAINZ_TOKEN")
+        val [token] = require("LISTENBRAINZ_TOKEN")
         val scope = newScope()
 
         val result = scrobbler(scope).signIn(token)
@@ -71,7 +71,7 @@ class ListenBrainzLiveTest {
 
     @Test
     fun theSongPlayingNowIsAccepted() = runBlocking<Unit> {
-        val (token) = require("LISTENBRAINZ_TOKEN")
+        val [token] = require("LISTENBRAINZ_TOKEN")
 
         val result = client.submit(
             token,
@@ -84,7 +84,7 @@ class ListenBrainzLiveTest {
 
     @Test
     fun aListenIsAccepted() = runBlocking<Unit> {
-        val (token) = require("LISTENBRAINZ_TOKEN")
+        val [token] = require("LISTENBRAINZ_TOKEN")
         requireSubmitting()
         val user = env("LISTENBRAINZ_USER").orEmpty()
 

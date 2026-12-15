@@ -64,7 +64,7 @@ fun main(args: Array<String>) = runBlocking {
     val lastFmKeys = listOf("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
         .map { System.getenv(it) }
     if (lastFmKeys.none { it == null }) {
-        val (apiKey, secret, sessionKey) = lastFmKeys.filterNotNull()
+        val [apiKey, secret, sessionKey] = lastFmKeys.filterNotNull()
         val lastFm = LastFmScrobbler(apiKey, secret, clientInfo, storage)
         println("Last.fm: ${lastFm.signIn(sessionKey)}")
         scrobblers += lastFm

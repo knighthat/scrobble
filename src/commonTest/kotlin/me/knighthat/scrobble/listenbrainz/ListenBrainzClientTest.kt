@@ -146,7 +146,7 @@ class ListenBrainzClientTest {
             HttpStatusCode.BadRequest to SubmitResult.Rejected,
             HttpStatusCode.InternalServerError to SubmitResult.Refused(500),
         )
-        for ((status, result) in answers) {
+        for ([status, result] in answers) {
             requests.clear()
             val client = client { respond("", status) }
 

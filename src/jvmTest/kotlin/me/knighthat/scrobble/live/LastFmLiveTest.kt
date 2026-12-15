@@ -53,7 +53,7 @@ class LastFmLiveTest {
 
     @Test
     fun aRealSessionKeySignsIn() = runBlocking<Unit> {
-        val (key, secret, session) = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
+        val [key, secret, session] = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
         val scope = newScope()
 
         val result = scrobbler(client(key, secret), scope).signIn(session)
@@ -66,7 +66,7 @@ class LastFmLiveTest {
 
     @Test
     fun aMadeUpSessionKeyIsInvalid() = runBlocking<Unit> {
-        val (key, secret) = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
+        val [key, secret] = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
         val scope = newScope()
 
         val result = scrobbler(client(key, secret), scope).signIn("0".repeat(32))
@@ -77,7 +77,7 @@ class LastFmLiveTest {
 
     @Test
     fun aRealSessionKeySignsInWithItsName() = runBlocking<Unit> {
-        val (key, secret, session, user) =
+        val [key, secret, session, user] =
             require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY", "LASTFM_USER")
         val scope = newScope()
 
@@ -89,7 +89,7 @@ class LastFmLiveTest {
 
     @Test
     fun aMadeUpSessionKeyIsRejectedWhenSendingASong() = runBlocking<Unit> {
-        val (key, secret) = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
+        val [key, secret] = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
 
         val result = client(key, secret).updateNowPlaying(
             "0".repeat(32),
@@ -101,7 +101,7 @@ class LastFmLiveTest {
 
     @Test
     fun aMadeUpTokenIsRefusedForItself() = runBlocking<Unit> {
-        val (key, secret) = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
+        val [key, secret] = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
 
         val result = client(key, secret).session("0".repeat(32))
 
@@ -112,7 +112,7 @@ class LastFmLiveTest {
 
     @Test
     fun theSongPlayingNowIsAccepted() = runBlocking<Unit> {
-        val (key, secret, session) = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
+        val [key, secret, session] = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
 
         val result = client(key, secret).updateNowPlaying(
             session,
@@ -124,7 +124,7 @@ class LastFmLiveTest {
 
     @Test
     fun aSongIsAccepted() = runBlocking<Unit> {
-        val (key, secret, session) = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
+        val [key, secret, session] = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
         requireSubmitting()
 
         val result = LastFmService(client(key, secret)).submit(

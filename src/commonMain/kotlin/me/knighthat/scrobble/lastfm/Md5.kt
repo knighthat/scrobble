@@ -53,7 +53,7 @@ internal fun ByteArray.md5Hex(): String {
             }
         }
 
-        var (a, b, c, d) = state
+        var [a, b, c, d] = state
         for (step in 0 until BLOCK_BYTES) {
             val round = step / 16
             val mixed: Int
