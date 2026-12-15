@@ -1,0 +1,46 @@
+# Copyright (C) 2026 KnightHat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit replaces the run of an older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Also compiles every target, and runs Linux x64
+          - name: JVM, Android, JS, Wasm, Linux
+            os: ubuntu-latest
+            tasks: build
+          # The simulators need a Mac
+          - name: Apple
+            os: macos-latest
+            tasks: iosSimulatorArm64Test macosArm64Test tvosSimulatorArm64Test watchosSimulatorArm64Test
+          - name: Windows
+            os: windows-latest
+            tasks: mingwX64Test
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew ${{ matrix.tasks }} --continue

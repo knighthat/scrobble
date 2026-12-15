@@ -82,4 +82,14 @@ class LastFmScrobblerTest {
 
         assertEquals(SignInResult.Refused(26), scrobbler.signIn("abc"))
     }
+
+    @Test
+    fun aKeyWithItsNameSignsInWithoutAsking() = runTest {
+        // Nothing to answer with, so it would be refused if asked
+        val scrobbler = scrobbler("", HttpStatusCode.ServiceUnavailable)
+
+        assertEquals(SignInResult.Success("coast"), scrobbler.signIn("coast", "abc"))
+        assertEquals("coast", scrobbler.user.first())
+        assertEquals(SignInResult.Invalid, scrobbler.signIn("", "abc"))
+    }
 }

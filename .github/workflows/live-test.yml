@@ -1,0 +1,40 @@
+# Copyright (C) 2026 KnightHat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Live test
+
+# Runs on the real services with test accounts. Not on pull requests, so a change nobody has
+# reviewed never runs with the secrets. Add them below under Settings > Secrets and variables >
+# Actions.
+on:
+  push:
+  workflow_dispatch:
+
+# One at a time, the services limit requests
+concurrency:
+  group: live-test
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew liveTest
+        env:
+          # What is sent stays in the accounts' history, so use accounts made for testing
+          SCROBBLE_LIVE_SUBMIT: 'true'
+          LISTENBRAINZ_TOKEN: ${{ secrets.LISTENBRAINZ_TOKEN }}
+          LISTENBRAINZ_USER: ${{ secrets.LISTENBRAINZ_USER }}
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          LASTFM_SESSION_KEY: ${{ secrets.LASTFM_SESSION_KEY }}
+          LASTFM_USER: ${{ secrets.LASTFM_USER }}

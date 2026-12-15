@@ -116,6 +116,9 @@ abstract class BaseScrobbler internal constructor(
         }
     }
 
+    /** Signs in as [user], for a service that can't tell whose a token is. */
+    internal suspend fun signInAs(user: String, token: String) = sender.signIn(user, token.trim())
+
     /** Asks the service whose [token] is. */
     internal abstract suspend fun check(token: String): SignInResult
 

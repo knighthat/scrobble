@@ -37,7 +37,7 @@ The song playing now is sent, a listen counts after half of the song or 4 minute
 couldn't be sent is tried again every 5 minutes and after signing in. A player that counts listens
 itself calls `listening` and `submit` instead.
 
-A Last.fm session key comes from a browser sign in. It doesn't run out:
+Last.fm signs in with a session key, which comes from a browser sign in and doesn't run out:
 
 ```kotlin
 openBrowser(lastFm.authorizeUrl("myapp://lastfm"))
@@ -49,6 +49,9 @@ if (session is SessionResult.Signed) {
 }
 ```
 
+`signIn` asks Last.fm whose the key is. To sign in without asking, give the name too:
+`lastFm.signIn(userName, sessionKey)`.
+
 With Koin:
 
 ```kotlin
@@ -56,6 +59,19 @@ single<ScrobbleStorage> { DefaultScrobbleStorage() }
 single { ListenBrainzScrobbler(get(), get()) } bind Scrobbler::class
 single { LastFmScrobbler(API_KEY, API_SECRET, get(), get()) } bind Scrobbler::class
 ```
+
+## Tests on the real services
+
+`./gradlew build` and `jvmTest` include tests that talk to ListenBrainz and Last.fm. They read
+accounts from the environment and skip what they don't find. `./gradlew liveTest` runs only them. Use accounts made for testing, what is sent stays in their history.
+
+| Variable | For |
+|---|---|
+| `LISTENBRAINZ_TOKEN` | ListenBrainz tests |
+| `LASTFM_API_KEY`, `LASTFM_API_SECRET` | Last.fm tests |
+| `LASTFM_SESSION_KEY` | Last.fm tests that sign in |
+| `SCROBBLE_LIVE_SUBMIT=true` | The tests that add listens to the history |
+| `LISTENBRAINZ_USER`, `LASTFM_USER` | Optional, the account's name, checked against what the service returns |
 
 ## License
 

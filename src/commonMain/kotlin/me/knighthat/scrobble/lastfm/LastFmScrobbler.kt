@@ -33,6 +33,9 @@ private val BAD_TOKEN_CODES = setOf(4, 9, 14)
 /**
  * Last.fm, signed in to with a session key. To get one, open [authorizeUrl], give the token sent
  * to the callback to [createSession], keep the key and [signIn] with it.
+ *
+ * [signIn] asks Last.fm whose the key is. For a key that can't be asked, there is [signIn] with
+ * the name too.
  */
 class LastFmScrobbler internal constructor(
     private val client: LastFmClient,
@@ -81,7 +84,14 @@ class LastFmScrobbler internal constructor(
      * keeps its [SessionResult.Signed.key], which doesn't run out, and signs in with it.
      */
     suspend fun createSession(callbackToken: String): SessionResult =
-        client.session(callbackToken)
+        client.session(callbackToken.trim())
+
+    /** Signs in as [userName] with [sessionKey], without asking Last.fm. */
+    suspend fun signIn(userName: String, sessionKey: String): SignInResult {
+        if (userName.isBlank() || sessionKey.isBlank()) return SignInResult.Invalid
+        signInAs(userName, sessionKey)
+        return SignInResult.Success(userName)
+    }
 
     override suspend fun check(token: String): SignInResult =
         when (val result = client.user(token)) {

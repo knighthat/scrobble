@@ -27,6 +27,24 @@ plugins {
 group = "me.knighthat"
 version = "0.1.0"
 
+// The tests on the real services run with the others, and skip what has no account in the
+// environment. This runs only them.
+tasks.register<Test>("liveTest") {
+    group = "verification"
+    description = "Runs the tests on the real services, with accounts from the environment"
+    val jvmTest = tasks.named<Test>("jvmTest")
+    testClassesDirs = files(jvmTest.map { it.testClassesDirs })
+    classpath = files(jvmTest.map { it.classpath })
+    useJUnit()
+    filter.includeTestsMatching("*LiveTest")
+    // Every run asks the services again
+    outputs.upToDateWhen { false }
+    testLogging {
+        events("passed", "skipped", "failed")
+        showStandardStreams = true
+    }
+}
+
 kotlin {
     android {
         namespace = "me.knighthat.scrobble"
