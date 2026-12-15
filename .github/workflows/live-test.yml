@@ -8,6 +8,16 @@ name: Live test
 # Actions.
 on:
   push:
+    paths:
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'kotlin-js-store/**'
+      - '.github/workflows/live-test.yml'
   workflow_dispatch:
 
 # One at a time, the services limit requests
