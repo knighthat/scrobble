@@ -28,6 +28,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import io.ktor.util.PlatformUtils
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import me.knighthat.scrobble.ClientInfo
@@ -35,6 +36,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -82,7 +84,12 @@ class ListenBrainzClientTest {
         assertEquals(HttpMethod.Get, request.method)
         assertEquals("https://api.listenbrainz.org/1/validate-token", request.url.toString())
         assertEquals("Token abc-123", request.headers[HttpHeaders.Authorization])
-        assertTrue(request.headers[HttpHeaders.UserAgent]!!.startsWith("Player/1.0 "))
+        // A browser names itself, see identify
+        val userAgent = request.headers[HttpHeaders.UserAgent]
+        if (PlatformUtils.IS_BROWSER)
+            assertNull(userAgent)
+        else
+            assertTrue(userAgent.orEmpty().startsWith("Player/1.0 "))
     }
 
     @Test
