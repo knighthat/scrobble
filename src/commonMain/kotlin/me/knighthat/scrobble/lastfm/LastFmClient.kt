@@ -124,7 +124,7 @@ class LastFmClient(
     private val client: HttpClient,
     private val apiKey: String,
     private val secret: String,
-    private val clientInfo: ClientInfo,
+    internal val clientInfo: ClientInfo,
     private val minInterval: Duration = 1.seconds,
     private val timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {
@@ -159,6 +159,22 @@ class LastFmClient(
             throw e
         } catch (e: Exception) {
             LOGGER.warn("Couldn't get a session", e)
+            SessionResult.Unreachable
+        }
+
+    /** Whose [sessionKey] is. */
+    suspend fun user(sessionKey: String): SessionResult =
+        try {
+            val answer = call("user.getInfo", mapOf("sk" to sessionKey))
+            val name = answer.body?.get("user")?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+            if (!name.isNullOrEmpty())
+                SessionResult.Signed(name, sessionKey)
+            else
+                SessionResult.Refused(answer.errorCode ?: answer.status)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LOGGER.warn("Couldn't get the user", e)
             SessionResult.Unreachable
         }
 

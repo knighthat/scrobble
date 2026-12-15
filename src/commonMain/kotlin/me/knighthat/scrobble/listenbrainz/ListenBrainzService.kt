@@ -17,10 +17,9 @@
 package me.knighthat.scrobble.listenbrainz
 
 import me.knighthat.scrobble.QueuedListen
-import me.knighthat.scrobble.QueuedScrobbler
 import me.knighthat.scrobble.ScrobbleService
-import me.knighthat.scrobble.ScrobbleTrack
 import me.knighthat.scrobble.SendResult
+import me.knighthat.scrobble.Track
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
@@ -33,10 +32,10 @@ class ListenBrainzService(private val client: ListenBrainzClient) : ScrobbleServ
     override val batchSize: Int = BATCH_SIZE
 
     /** A clock this far off, the server would refuse the listen. */
-    override fun accepts(track: ScrobbleTrack, startedAt: Instant): Boolean =
+    override fun accepts(track: Track, startedAt: Instant): Boolean =
         startedAt >= Listen.EARLIEST
 
-    override suspend fun nowPlaying(token: String, track: ScrobbleTrack): SendResult {
+    override suspend fun nowPlaying(token: String, track: Track): SendResult {
         val listen = Listen(track.artist, track.title, track.album, track.duration)
         return client.submit(token, ListenType.PLAYING_NOW, listOf(listen)).toSendResult()
     }
@@ -66,20 +65,5 @@ class ListenBrainzService(private val client: ListenBrainzClient) : ScrobbleServ
         is SubmitResult.RateLimited -> SendResult.RateLimited
         SubmitResult.Unreachable -> SendResult.Unreachable
         is SubmitResult.Refused -> SendResult.Refused
-    }
-}
-
-/** Sending listens to ListenBrainz through [scrobbler], and signing in to it. */
-class ListenBrainz(
-    private val client: ListenBrainzClient,
-    val scrobbler: QueuedScrobbler,
-) {
-
-    /** Signs in with the user token [token], when the server knows it. */
-    suspend fun signIn(token: String): TokenCheck {
-        val trimmed = token.trim()
-        val check = client.validateToken(trimmed)
-        if (check is TokenCheck.Valid) scrobbler.signIn(check.userName, trimmed)
-        return check
     }
 }

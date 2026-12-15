@@ -53,10 +53,21 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // The caller hands its client over
+            // A client can be handed over
             api(libs.ktor.client.core)
             api(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
+        }
+        // What a client made by the library sends with
+        androidMain.dependencies {
+            implementation(libs.ktor.client.okhttp)
+            implementation(libs.androidx.startup)
+        }
+        jvmMain.dependencies {
+            implementation(libs.ktor.client.cio)
+        }
+        webMain.dependencies {
+            implementation(libs.ktor.client.js)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

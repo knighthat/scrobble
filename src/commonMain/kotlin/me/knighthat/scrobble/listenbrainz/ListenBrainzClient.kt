@@ -108,7 +108,7 @@ sealed interface SubmitResult {
  */
 class ListenBrainzClient(
     private val client: HttpClient,
-    private val clientInfo: ClientInfo,
+    internal val clientInfo: ClientInfo,
     private val minInterval: Duration = 1.seconds,
     private val timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {

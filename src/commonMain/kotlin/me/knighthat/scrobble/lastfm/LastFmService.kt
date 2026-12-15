@@ -18,8 +18,8 @@ package me.knighthat.scrobble.lastfm
 
 import me.knighthat.scrobble.QueuedListen
 import me.knighthat.scrobble.ScrobbleService
-import me.knighthat.scrobble.ScrobbleTrack
 import me.knighthat.scrobble.SendResult
+import me.knighthat.scrobble.Track
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -30,24 +30,24 @@ private val SHORTEST_SCROBBLE = 30.seconds
 /**
  * Last.fm, where a song is counted for one artist, its first.
  *
- * @param primaryArtist the artist a song is counted for, [ScrobbleTrack.firstArtist] by default,
+ * @param primaryArtist the artist a song is counted for, [Track.firstArtist] by default,
  * else every artist as one text
  */
 class LastFmService(
     private val client: LastFmClient,
-    private val primaryArtist: suspend (ScrobbleTrack) -> String = { track ->
+    private val primaryArtist: suspend (Track) -> String = { track ->
         track.firstArtist?.takeIf { it.isNotBlank() } ?: track.artist
     },
 ) : ScrobbleService {
 
     override val batchSize: Int = LastFmClient.MAX_SCROBBLES
 
-    override suspend fun artistOf(track: ScrobbleTrack): String = primaryArtist(track)
+    override suspend fun artistOf(track: Track): String = primaryArtist(track)
 
-    override fun accepts(track: ScrobbleTrack, startedAt: Instant): Boolean =
+    override fun accepts(track: Track, startedAt: Instant): Boolean =
         track.duration?.let { it > SHORTEST_SCROBBLE } ?: true
 
-    override suspend fun nowPlaying(token: String, track: ScrobbleTrack): SendResult {
+    override suspend fun nowPlaying(token: String, track: Track): SendResult {
         val playing = LastFmTrack(track.artist, track.title, track.album, track.duration)
         return client.updateNowPlaying(token, playing).toSendResult()
     }

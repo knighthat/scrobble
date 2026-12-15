@@ -1,0 +1,41 @@
+/*
+ * Copyright (C) 2026 KnightHat
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.knighthat.scrobble
+
+import kotlin.time.Duration
+
+/**
+ * A song as a service that keeps listening histories is told about it.
+ *
+ * @property title as the user sees it
+ * @property artist everyone credited, as one text
+ * @property album `null` when not known
+ * @property duration `null` when not known
+ * @property songId the caller's id of the song, empty when it has none
+ * @property firstArtist the main artist alone, `null` when not known
+ * @property source the caller's name for where the song comes from, `null` when it doesn't tell
+ * them apart. Never sent, it is for [ScrobbleSettings.allows]
+ */
+data class Track(
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    val duration: Duration? = null,
+    val songId: String = "",
+    val firstArtist: String? = null,
+    val source: String? = null,
+)

@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.runTest
-import me.knighthat.scrobble.listenbrainz.ListenBrainz
 import me.knighthat.scrobble.listenbrainz.ListenBrainzClient
 import me.knighthat.scrobble.listenbrainz.ListenBrainzService
 import kotlin.test.assertEquals
@@ -39,8 +38,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
-/** [QueuedScrobbler] as it sends to ListenBrainz. */
-class QueuedScrobblerTest {
+/** [QueuedSender] as it sends to ListenBrainz. */
+class QueuedSenderTest {
 
     private val settings = FakeSettings()
     private val sent = mutableListOf<String>()
@@ -64,8 +63,8 @@ class QueuedScrobblerTest {
             minInterval = Duration.ZERO,
         )
     }
-    private val scrobbler by lazy {
-        QueuedScrobbler(
+    private val sender by lazy {
+        QueuedSender(
             name = "ListenBrainz",
             service = ListenBrainzService(client),
             queue = queue,
@@ -77,14 +76,14 @@ class QueuedScrobblerTest {
         )
     }
 
-    private val track = ScrobbleTrack("Aurora", "Neon Coast", null, 200.seconds, source = "stream")
+    private val track = Track("Aurora", "Neon Coast", null, 200.seconds, source = "stream")
     private val startedAt = Instant.fromEpochSeconds(1_700_000_000)
 
-    /** Waits for what the scrobbler does on its own. */
+    /** Waits for what the sender does on its own. */
     private suspend fun settle() = job.job.children.toList().joinAll()
 
     private suspend fun listen(at: Long = 0) {
-        scrobbler.listened(track, startedAt + at.seconds)
+        sender.submit(track, startedAt + at.seconds)
         settle()
     }
 
@@ -108,7 +107,7 @@ class QueuedScrobblerTest {
 
         status = HttpStatusCode.OK
         sent.clear()
-        assertEquals(FlushResult.DONE, scrobbler.flush())
+        assertEquals(FlushResult.DONE, sender.flush())
         assertTrue("\"import\"" in sent.single())
         assertEquals(emptyList<QueuedListen>(), queue.list(KEY))
     }
@@ -121,7 +120,7 @@ class QueuedScrobblerTest {
 
         assertEquals(1, sent.size)
         assertEquals(2, queue.list(KEY).size)
-        assertEquals("token", scrobbler.rejectedToken.value)
+        assertEquals("token", sender.rejectedToken.value)
         // Told once, not for each listen after
         assertEquals(listOf(FlushResult.SIGN_IN_REJECTED), failures)
         assertEquals(0, retries)
@@ -136,7 +135,7 @@ class QueuedScrobblerTest {
 
         assertEquals(2, sent.size)
         assertEquals(List(2) { FlushResult.EMAIL_NOT_VERIFIED }, failures)
-        assertEquals(null, scrobbler.rejectedToken.value)
+        assertEquals(null, sender.rejectedToken.value)
         assertEquals(2, queue.list(KEY).size)
 
         // Verified meanwhile
@@ -150,12 +149,12 @@ class QueuedScrobblerTest {
     @Test
     fun aSongPlayingNowOnlyReportsWhatIsWrongWithTheAccount() = runTest {
         status = HttpStatusCode.ServiceUnavailable
-        scrobbler.nowPlaying(track)
+        sender.listening(track)
         settle()
         assertEquals(emptyList<FlushResult>(), failures)
 
         status = HttpStatusCode.Unauthorized
-        scrobbler.nowPlaying(track)
+        sender.listening(track)
         settle()
         assertEquals(listOf(FlushResult.SIGN_IN_REJECTED), failures)
     }
@@ -163,7 +162,7 @@ class QueuedScrobblerTest {
     @Test
     fun nothingIsSentOfflineAndOnlyAUserAskingHearsOfIt() = runTest {
         isOnline = false
-        scrobbler.nowPlaying(track)
+        sender.listening(track)
         listen()
 
         assertTrue(sent.isEmpty())
@@ -171,7 +170,7 @@ class QueuedScrobblerTest {
         assertEquals(1, retries)
         assertEquals(emptyList<FlushResult>(), failures + replies)
 
-        assertEquals(FlushResult.NO_NETWORK, scrobbler.sendNow())
+        assertEquals(FlushResult.NO_NETWORK, sender.sendNow())
         assertEquals(listOf(FlushResult.NO_NETWORK), replies)
         assertTrue(sent.isEmpty())
     }
@@ -180,7 +179,7 @@ class QueuedScrobblerTest {
     fun aUserAskingIsAnsweredEveryTime() = runTest {
         status = HttpStatusCode.Unauthorized
         listen()
-        repeat(2) { scrobbler.sendNow() }
+        repeat(2) { sender.sendNow() }
 
         assertEquals(List(2) { FlushResult.SIGN_IN_REJECTED }, replies)
     }
@@ -197,7 +196,7 @@ class QueuedScrobblerTest {
     fun nothingIsKeptForASourceThatIsNotSent() = runTest {
         settings.sources = emptySet()
         listen()
-        scrobbler.nowPlaying(track)
+        sender.listening(track)
         settle()
 
         assertTrue(sent.isEmpty())
@@ -217,9 +216,8 @@ class QueuedScrobblerTest {
         status = HttpStatusCode.ServiceUnavailable
         listen()
         status = HttpStatusCode.OK
-        answer = """{"valid":true,"user_name":"other"}"""
 
-        ListenBrainz(client, scrobbler).signIn(" next ")
+        sender.signIn("other", "next")
         settle()
 
         assertEquals("other", settings.user.value)
@@ -231,7 +229,7 @@ class QueuedScrobblerTest {
         status = HttpStatusCode.ServiceUnavailable
         listen()
 
-        scrobbler.signOut()
+        sender.signOut()
 
         assertEquals(emptyList<QueuedListen>(), queue.list(KEY))
         assertEquals(null, settings.signedIn.first())
@@ -248,7 +246,7 @@ class QueuedScrobblerTest {
 
         override suspend fun isEnabled() = true
 
-        override suspend fun allows(track: ScrobbleTrack) = track.source in sources
+        override suspend fun allows(track: Track) = track.source in sources
 
         override suspend fun key() = KEY
 

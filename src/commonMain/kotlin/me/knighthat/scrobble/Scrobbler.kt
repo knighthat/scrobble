@@ -16,40 +16,54 @@
 
 package me.knighthat.scrobble
 
-import kotlin.time.Duration
+import kotlinx.coroutines.flow.Flow
 import kotlin.time.Instant
 
 /**
- * A song as a service that keeps listening histories is told about it.
+ * A service that is told what the user listens to.
  *
- * @property title as the user sees it
- * @property artist everyone credited, as one text
- * @property album `null` when not known
- * @property duration `null` when not known
- * @property songId the caller's id of the song, empty when it has none
- * @property firstArtist the main artist alone, `null` when not known
- * @property source the caller's name for where the song comes from, `null` when it doesn't tell
- * them apart. Never sent, it is for [ScrobbleSettings.allows]
- */
-data class ScrobbleTrack(
-    val title: String,
-    val artist: String,
-    val album: String? = null,
-    val duration: Duration? = null,
-    val songId: String = "",
-    val firstArtist: String? = null,
-    val source: String? = null,
-)
-
-/**
- * A service that is told what the user listens to. Both calls return at once, whatever has to be
- * sent is sent on the service's own.
+ * Tell it what the player does with [play] and [playbackChanged], it sends the song playing now and
+ * counts the listens on its own. A player that counts them itself calls [listening] and [submit]
+ * instead, never both ways for the same play.
  */
 interface Scrobbler {
 
-    /** [track] started playing. */
-    fun nowPlaying(track: ScrobbleTrack)
+    /** Who is signed in, `null` while signed out. */
+    val user: Flow<String?>
 
-    /** [track] was played long enough to count as listened to, its playback began at [startedAt]. */
-    fun listened(track: ScrobbleTrack, startedAt: Instant)
+    /** How many listens of the signed in account are waiting to be sent. */
+    val waiting: Flow<Int>
+
+    /**
+     * Signs in with [token], which the app keeps: it is held in memory only, so call this on every
+     * start. It is a ListenBrainz user token or a Last.fm session key. Listens waiting for another
+     * account are dropped.
+     *
+     * When the service can't be asked, the account signed in last is assumed.
+     */
+    suspend fun signIn(token: String): SignInResult
+
+    /** Signs out, the waiting listens are dropped. */
+    suspend fun signOut()
+
+    /**
+     * A new play of [track] begins, playing or paused as the last [playbackChanged] said. Call it
+     * again when the same song starts over.
+     */
+    fun play(track: Track)
+
+    /** Playback started or stopped, or its speed changed. */
+    fun playbackChanged(playing: Boolean, speed: Float = 1f)
+
+    /** [track] started playing. Returns at once, it is sent on the service's own. */
+    fun listening(track: Track)
+
+    /**
+     * [track] was played long enough to count as listened to, its playback began at [startedAt].
+     * Returns at once, it is sent on the service's own.
+     */
+    fun submit(track: Track, startedAt: Instant)
+
+    /** Sends the waiting listens now, for the user asking. */
+    suspend fun sendNow(): FlushResult
 }

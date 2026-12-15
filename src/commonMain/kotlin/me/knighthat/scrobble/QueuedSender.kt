@@ -87,7 +87,7 @@ fun interface NetworkStatus {
  * @param retries asked to call [send] again after a send that may succeed later
  * @param network by default every send is tried
  */
-class QueuedScrobbler(
+class QueuedSender(
     private val name: String,
     private val service: ScrobbleService,
     private val queue: ListenQueue,
@@ -96,7 +96,7 @@ class QueuedScrobbler(
     private val retries: ListenRetryScheduler = ListenRetryScheduler {},
     private val failures: ListenFailureReporter = ListenFailureReporter { _, _ -> },
     private val network: NetworkStatus = NetworkStatus { true },
-) : Scrobbler {
+) {
 
     private val logger = KtorSimpleLogger(name)
     private val flushing = Mutex()
@@ -121,7 +121,7 @@ class QueuedScrobbler(
                 queue.list(signedIn.key).count { it.user == signedIn.user }
         }.distinctUntilChanged()
 
-    override fun nowPlaying(track: ScrobbleTrack) = launch {
+    fun listening(track: Track) = launch {
         if (!settings.allows(track)) return@launch
         val account = settings.account() ?: return@launch
         if (account.token == _rejectedToken.value || !network.isAvailable()) return@launch
@@ -137,7 +137,7 @@ class QueuedScrobbler(
         }
     }
 
-    override fun listened(track: ScrobbleTrack, startedAt: Instant) = launch {
+    fun submit(track: Track, startedAt: Instant) = launch {
         if (!settings.allows(track) || !service.accepts(track, startedAt)) return@launch
         val account = settings.account() ?: return@launch
 

@@ -41,20 +41,20 @@ sealed interface SendResult {
     data object Refused : SendResult
 }
 
-/** One listening history service, as [QueuedScrobbler] sends to it. */
+/** One listening history service, as [QueuedSender] sends to it. */
 interface ScrobbleService {
 
     /** Most listens one [submit] takes. */
     val batchSize: Int
 
     /** The artist [track] is sent with. */
-    suspend fun artistOf(track: ScrobbleTrack): String = track.artist
+    suspend fun artistOf(track: Track): String = track.artist
 
     /** Whether the service counts a listen of [track] that began at [startedAt]. */
-    fun accepts(track: ScrobbleTrack, startedAt: Instant): Boolean = true
+    fun accepts(track: Track, startedAt: Instant): Boolean = true
 
     /** Says [track] started playing, [token] signs it. */
-    suspend fun nowPlaying(token: String, track: ScrobbleTrack): SendResult
+    suspend fun nowPlaying(token: String, track: Track): SendResult
 
     /** Sends [listens], [batchSize] at most, [token] signs them. */
     suspend fun submit(token: String, listens: List<QueuedListen>): SendResult

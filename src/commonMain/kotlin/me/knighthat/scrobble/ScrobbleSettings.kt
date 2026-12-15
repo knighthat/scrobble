@@ -46,7 +46,7 @@ interface ScrobbleSettings {
     suspend fun isEnabled(): Boolean = true
 
     /** Whether [track] is sent, `false` while nothing is. */
-    suspend fun allows(track: ScrobbleTrack): Boolean = isEnabled()
+    suspend fun allows(track: Track): Boolean = isEnabled()
 
     /** The key in use now, signed in or not. */
     suspend fun key(): String
