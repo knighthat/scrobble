@@ -33,7 +33,7 @@ private val SHORTEST_SCROBBLE = 30.seconds
  * @param primaryArtist the artist a song is counted for, [Track.firstArtist] by default,
  * else every artist as one text
  */
-class LastFmService(
+internal class LastFmService(
     private val client: LastFmClient,
     private val primaryArtist: suspend (Track) -> String = { track ->
         track.firstArtist?.takeIf { it.isNotBlank() } ?: track.artist

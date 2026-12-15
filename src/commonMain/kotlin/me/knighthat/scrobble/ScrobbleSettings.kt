@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.Flow
  * can always give the same one, an app with several user profiles gives the profile's id
  * @property user the account's name
  */
-data class SignedIn(val key: String, val user: String)
+internal data class SignedIn(val key: String, val user: String)
 
 /**
  * The account signed in to at a service.
@@ -34,10 +34,10 @@ data class SignedIn(val key: String, val user: String)
  * @property user the account's name
  * @property token signs what is sent for it
  */
-class ScrobbleAccount(val key: String, val user: String, val token: String)
+internal class ScrobbleAccount(val key: String, val user: String, val token: String)
 
 /** What the user chose for one service, and who is signed in to it. The caller keeps both. */
-interface ScrobbleSettings {
+internal interface ScrobbleSettings {
 
     /** Who is signed in, `null` while signed out. */
     val signedIn: Flow<SignedIn?>

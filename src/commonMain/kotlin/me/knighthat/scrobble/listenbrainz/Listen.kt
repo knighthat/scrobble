@@ -33,7 +33,7 @@ import kotlin.time.Instant
  * @property duration length of the song, `null` when not known
  * @property listenedAt when playback of it started, `null` for the song playing now
  */
-data class Listen(
+internal data class Listen(
     val artist: String,
     val track: String,
     val release: String? = null,
@@ -49,7 +49,7 @@ data class Listen(
 }
 
 /** What a submission is, [value] as the API names it. */
-enum class ListenType(internal val value: String) {
+internal enum class ListenType(internal val value: String) {
     /** The song that just started, ListenBrainz keeps it only while it plays. */
     PLAYING_NOW("playing_now"),
 

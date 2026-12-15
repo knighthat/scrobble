@@ -26,7 +26,7 @@ import kotlinx.coroutines.sync.withLock
  * Calls are made one at a time, on the caller's thread: a store that blocks moves off it itself.
  * Every service needs a store of its own.
  */
-interface ListenStore {
+internal interface ListenStore {
 
     /** @return the listens kept under [key], empty when there are none or they can't be read */
     suspend fun read(key: String): List<QueuedListen>
@@ -39,7 +39,7 @@ interface ListenStore {
 }
 
 /** Keeps the listens in memory only, they are lost with the process. */
-class InMemoryListenStore : ListenStore {
+internal class InMemoryListenStore : ListenStore {
 
     private val lock = Mutex()
     private val listensByKey = mutableMapOf<String, List<QueuedListen>>()

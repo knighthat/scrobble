@@ -65,7 +65,7 @@ private const val RATE_LIMIT_EXCEEDED = 29
  * @property duration length of the song, `null` when not known
  * @property startedAt when playback of it started, `null` for the song playing now
  */
-data class LastFmTrack(
+internal data class LastFmTrack(
     val artist: String,
     val title: String,
     val album: String? = null,
@@ -93,7 +93,7 @@ sealed interface SessionResult {
 }
 
 /** What became of a song sent. */
-sealed interface LastFmResult {
+internal sealed interface LastFmResult {
 
     data object Accepted : LastFmResult
 
@@ -120,7 +120,7 @@ sealed interface LastFmResult {
  * @param apiKey the app's API account, with [secret]
  * @param clientInfo the app, named in every request
  */
-class LastFmClient(
+internal class LastFmClient(
     private val client: HttpClient,
     private val apiKey: String,
     private val secret: String,

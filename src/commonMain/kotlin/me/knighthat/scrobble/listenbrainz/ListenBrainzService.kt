@@ -27,7 +27,7 @@ import kotlin.time.Instant
 private const val BATCH_SIZE = 100
 
 /** ListenBrainz, where a song is sent with everyone credited as one text. */
-class ListenBrainzService(private val client: ListenBrainzClient) : ScrobbleService {
+internal class ListenBrainzService(private val client: ListenBrainzClient) : ScrobbleService {
 
     override val batchSize: Int = BATCH_SIZE
 

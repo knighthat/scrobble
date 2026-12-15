@@ -32,7 +32,7 @@ import kotlinx.serialization.Serializable
  * @property songId the caller's id of the song, for a service that knows it by that
  */
 @Serializable
-data class QueuedListen(
+internal data class QueuedListen(
     val user: String,
     val listenedAt: Long,
     val track: String,
@@ -48,7 +48,7 @@ data class QueuedListen(
  *
  * @param capacity most listens kept under one key, the oldest make room
  */
-class ListenQueue(
+internal class ListenQueue(
     private val store: ListenStore,
     private val capacity: Int = 10_000,
 ) {

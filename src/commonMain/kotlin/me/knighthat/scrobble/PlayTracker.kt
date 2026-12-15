@@ -28,7 +28,7 @@ private val LONGEST_THRESHOLD = 4.minutes
  * How much of a song of [duration] has to be played for it to count as listened to: half of it, or
  * 4 minutes when that is less or the length isn't known.
  */
-fun listenThreshold(duration: Duration?): Duration =
+internal fun listenThreshold(duration: Duration?): Duration =
     if (duration == null || !duration.isPositive())
         LONGEST_THRESHOLD
     else
@@ -38,7 +38,7 @@ fun listenThreshold(duration: Duration?): Duration =
  * Adds up how much of the song of one play was played, in the song's own time: pauses, loading and
  * seeking add nothing, and a faster speed adds more. Not thread safe.
  */
-class PlayTracker(private val timeSource: TimeSource = TimeSource.Monotonic) {
+internal class PlayTracker(private val timeSource: TimeSource = TimeSource.Monotonic) {
 
     private var playingSince: TimeMark? = null
     private var speed = 1f

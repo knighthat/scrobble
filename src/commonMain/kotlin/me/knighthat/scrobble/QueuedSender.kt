@@ -32,7 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.time.Instant
 
 /** Sends the waiting listens later, like once the network is back. */
-fun interface ListenRetryScheduler {
+internal fun interface ListenRetryScheduler {
 
     fun schedule()
 }
@@ -69,7 +69,7 @@ fun interface ListenFailureReporter {
 }
 
 /** Whether anything can be sent now. */
-fun interface NetworkStatus {
+internal fun interface NetworkStatus {
 
     fun isAvailable(): Boolean
 }
@@ -87,7 +87,7 @@ fun interface NetworkStatus {
  * @param retries asked to call [send] again after a send that may succeed later
  * @param network by default every send is tried
  */
-class QueuedSender(
+internal class QueuedSender(
     private val name: String,
     private val service: ScrobbleService,
     private val queue: ListenQueue,

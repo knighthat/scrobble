@@ -19,7 +19,7 @@ package me.knighthat.scrobble
 import kotlin.time.Instant
 
 /** What became of listens sent to a service. */
-sealed interface SendResult {
+internal sealed interface SendResult {
 
     data object Accepted : SendResult
 
@@ -42,7 +42,7 @@ sealed interface SendResult {
 }
 
 /** One listening history service, as [QueuedSender] sends to it. */
-interface ScrobbleService {
+internal interface ScrobbleService {
 
     /** Most listens one [submit] takes. */
     val batchSize: Int

@@ -60,7 +60,7 @@ private const val API_URL = "https://api.listenbrainz.org"
 private val DEFAULT_BLOCK = 60.seconds
 
 /** What ListenBrainz says about a user token. */
-sealed interface TokenCheck {
+internal sealed interface TokenCheck {
 
     data class Valid(val userName: String) : TokenCheck
 
@@ -74,7 +74,7 @@ sealed interface TokenCheck {
 }
 
 /** What became of a submission. */
-sealed interface SubmitResult {
+internal sealed interface SubmitResult {
 
     data object Accepted : SubmitResult
 
@@ -106,7 +106,7 @@ sealed interface SubmitResult {
  * @param client sends the requests, the client doesn't retry them
  * @param clientInfo the app, named in every request
  */
-class ListenBrainzClient(
+internal class ListenBrainzClient(
     private val client: HttpClient,
     internal val clientInfo: ClientInfo,
     private val minInterval: Duration = 1.seconds,
