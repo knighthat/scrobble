@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -41,6 +42,20 @@ kotlin {
     jvm {
         compilerOptions.jvmTarget = JvmTarget.JVM_17
     }
+    // Apple
+    iosArm64()
+    iosSimulatorArm64()
+    iosX64()
+    macosArm64()
+    tvosArm64()
+    tvosSimulatorArm64()
+    watchosArm64()
+    watchosDeviceArm64()
+    watchosSimulatorArm64()
+    // Linux and Windows without a JVM
+    linuxX64()
+    linuxArm64()
+    mingwX64()
     js {
         browser()
         nodejs()
@@ -49,6 +64,17 @@ kotlin {
     wasmJs {
         browser()
         nodejs()
+    }
+
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            // The native targets without a storage of their system, they keep files
+            group("fileNative") {
+                withLinux()
+                withMingw()
+            }
+        }
     }
 
     sourceSets {
@@ -65,6 +91,25 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.cio)
+        }
+        appleMain.dependencies {
+            implementation(libs.ktor.client.darwin)
+        }
+        linuxMain.dependencies {
+            implementation(libs.ktor.client.curl)
+        }
+        mingwMain.dependencies {
+            implementation(libs.ktor.client.winhttp)
+        }
+        named("fileNativeMain") {
+            dependencies {
+                implementation(libs.kotlinx.io.core)
+            }
+        }
+        named("fileNativeTest") {
+            dependencies {
+                implementation(libs.kotlinx.io.core)
+            }
         }
         webMain.dependencies {
             implementation(libs.ktor.client.js)

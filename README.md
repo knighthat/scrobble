@@ -1,7 +1,8 @@
 # scrobble
 
 Tells ListenBrainz and Last.fm what someone listens to. Kotlin Multiplatform, on
-[Ktor](https://ktor.io): Android, JVM (desktop), JavaScript and Wasm.
+[Ktor](https://ktor.io): Android, JVM (desktop), iOS, macOS, tvOS, watchOS, Linux, Windows, JavaScript
+and Wasm.
 
 ## Use
 
@@ -15,8 +16,8 @@ val listenBrainz = ListenBrainzScrobbler(clientInfo, storage)
 val lastFm = LastFmScrobbler(apiKey, secret, clientInfo, storage)
 ```
 
-`DefaultScrobbleStorage` keeps the listens not yet sent and the account's name: in files on
-Android and desktop, in `localStorage` in a browser. To keep them elsewhere, or on Node.js,
+`DefaultScrobbleStorage` keeps the listens not yet sent and the account's name: in user
+defaults on Apple systems, in `localStorage` in a browser, and in files elsewhere. To keep them elsewhere, or on Node.js,
 implement `ScrobbleStorage` with `get(key)` and `set(key, value)`.
 
 **Tokens are yours to keep.** The library holds them in memory only, so keep them somewhere safe

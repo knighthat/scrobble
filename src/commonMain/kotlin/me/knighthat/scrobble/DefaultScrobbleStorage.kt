@@ -21,7 +21,8 @@ package me.knighthat.scrobble
  * can read it:
  *
  * - Android: files of the app that aren't backed up
- * - Desktop: files in the user's data directory
+ * - Apple: the app's user defaults, which device backups include. tvOS allows them little room
+ * - Desktop, with or without a JVM: files in the user's data directory
  * - Browser: `localStorage`, which every script of the page can read
  *
  * Node.js has no such storage, implement [ScrobbleStorage] there.
