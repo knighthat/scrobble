@@ -4,6 +4,35 @@ Tells ListenBrainz and Last.fm what someone listens to. Kotlin Multiplatform, on
 [Ktor](https://ktor.io): Android, JVM (desktop), iOS, macOS, tvOS, watchOS, Linux, Windows, JavaScript
 and Wasm.
 
+## Supported platforms
+
+| Platform | Targets | HTTP engine | `DefaultScrobbleStorage` |
+|---|---|---|---|
+| Android (minSdk 24) | `android` | OkHttp | Files, left out of backups |
+| JVM (desktop, server) | `jvm` | CIO | Files in the user's data directory |
+| iOS | `iosArm64`, `iosSimulatorArm64`, `iosX64` | Darwin | User defaults |
+| macOS | `macosArm64` | Darwin | User defaults |
+| tvOS | `tvosArm64`, `tvosSimulatorArm64` | Darwin | User defaults, tvOS allows them little room |
+| watchOS | `watchosArm64`, `watchosDeviceArm64`, `watchosSimulatorArm64` | Darwin | User defaults |
+| Linux | `linuxX64`, `linuxArm64` | Curl | Files in the user's data directory |
+| Windows | `mingwX64` | WinHttp | Files in the user's data directory |
+| JavaScript | `js` (browser, Node.js) | Ktor's JS engine | `localStorage` in a browser, none on Node.js |
+| Wasm | `wasmJs` (browser, Node.js) | Ktor's JS engine | `localStorage` in a browser, none on Node.js |
+
+Where there is no default storage, or you want your own, implement `ScrobbleStorage`. You can also
+pass your own `HttpClient`.
+
+Not supported: Intel Macs (`macosX64`), `tvosX64`, `watchosX64` and `watchosArm32`, which Kotlin no
+longer compiles, and Android NDK and WASI targets, which Ktor's client doesn't cover.
+
+In a browser no `User-Agent` header is sent, and each service has to allow requests from your
+page's origin (CORS).
+
+## Examples
+
+[`examples`](examples) has a small program for each kind of platform: desktop, Android, browser,
+Node.js, native Linux, Windows and macOS, and Apple devices.
+
 ## Use
 
 Say who you are:
@@ -72,7 +101,3 @@ accounts from the environment and skip what they don't find. `./gradlew liveTest
 | `LASTFM_SESSION_KEY` | Last.fm tests that sign in |
 | `SCROBBLE_LIVE_SUBMIT=true` | The tests that add listens to the history |
 | `LISTENBRAINZ_USER`, `LASTFM_USER` | Optional, the account's name, checked against what the service returns |
-
-## License
-
-[Apache-2.0](LICENSE)
