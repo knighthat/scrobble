@@ -33,6 +33,44 @@ page's origin (CORS).
 [`examples`](examples) has a small program for each kind of platform: desktop, Android, browser,
 Node.js, native Linux, Windows and macOS, and Apple devices.
 
+## Implement
+
+Releases are on [JitPack](https://jitpack.io/#knighthat/scrobble), one tag a day named
+`vYYYY.MM.DD` when something changed. Take the newest from the
+[releases](https://github.com/knighthat/scrobble/releases).
+
+Add the repository, in `settings.gradle.kts`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://jitpack.io")
+    }
+}
+```
+
+Then the library. In a Kotlin Multiplatform project, once, in the common source set:
+
+```kotlin
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            implementation("com.github.knighthat:scrobble:<version>")
+        }
+    }
+}
+```
+
+In an Android or a JVM only project, the same line goes in `dependencies { }`.
+
+JitPack builds on Linux, so there are no Apple artifacts (iOS, macOS, tvOS and watchOS). The
+group is `com.github.knighthat`, not `me.knighthat`.
+
+On Android, the library brings a consumer rule for R8, and `androidx.startup` gives
+`DefaultScrobbleStorage` its context, so don't turn it off.
+
 ## Use
 
 Say who you are:

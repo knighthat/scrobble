@@ -2,7 +2,7 @@
 
 One small program for each kind of platform. They all do the same: sign in, play a made up song,
 and let the library count it and send it. They run against the library in the folder above, so
-they always match its code. An app of your own depends on `me.knighthat:scrobble` instead.
+they always match its code. An app of your own depends on `com.github.knighthat:scrobble` instead, see the main README.
 
 | Example | Platform | Shows |
 |---|---|---|
