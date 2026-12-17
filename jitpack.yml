@@ -1,0 +1,9 @@
+# Copyright (C) 2026 KnightHat
+# SPDX-License-Identifier: Apache-2.0
+
+# JitPack builds a tag when somebody asks for it, see .github/workflows/release.yml
+jdk:
+  - openjdk21
+install:
+  # The tests have run before the tag was made
+  - ./gradlew publishToMavenLocal -x allTests --no-daemon

@@ -1,0 +1,85 @@
+# Copyright (C) 2026 KnightHat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Release
+
+# JitPack publishes a git tag the first time somebody asks for it, so a release is a tag. This
+# makes one named after the day, vYYYY.MM.DD, when something that can change a result has
+# changed since the last. Running it by hand does the same, and does nothing twice in a day.
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+# Pushing the tag and the release need this
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The tags are needed to find the last release
+          fetch-depth: 0
+
+      - name: Decide
+        id: decide
+        run: |
+          tag="v$(date -u +%Y.%m.%d)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            echo "$tag exists, nothing to do"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+          # The same paths as the Test workflow, a README or an example is not a release
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- \
+              src build.gradle.kts settings.gradle.kts gradle.properties gradle gradlew gradlew.bat kotlin-js-store; then
+            echo "Nothing changed since $last"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v6
+        if: steps.decide.outputs.release == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.decide.outputs.release == 'true'
+
+      # A broken master doesn't get a version
+      - name: Test
+        if: steps.decide.outputs.release == 'true'
+        run: ./gradlew jvmTest
+        env:
+          VERSION: ${{ steps.decide.outputs.tag }}
+
+      - name: Tag and release
+        if: steps.decide.outputs.release == 'true'
+        run: |
+          git tag "$TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+
+      # Asks JitPack to build it now, so a failure shows here and the first user doesn't wait
+      - name: Build on JitPack
+        if: steps.decide.outputs.release == 'true'
+        run: |
+          curl -sS --max-time 900 "https://jitpack.io/api/builds/com.github.${GITHUB_REPOSITORY%%/*}/${GITHUB_REPOSITORY##*/}/$TAG" || true
+          curl -sS --max-time 1200 -o /dev/null -w '%{http_code}\n' \
+            "https://jitpack.io/com/github/$GITHUB_REPOSITORY/$TAG/build.log" \
+            || echo "::warning::JitPack did not answer, check https://jitpack.io/#$GITHUB_REPOSITORY"
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}

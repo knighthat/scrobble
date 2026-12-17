@@ -22,10 +22,13 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.android.kotlin.multiplatform.library)
+    // What JitPack builds, every target this machine can build is published
+    `maven-publish`
 }
 
 group = "me.knighthat"
-version = "0.1.0"
+// A release is a git tag, and JitPack gives its name here. Anything else is not a release.
+version = System.getenv("VERSION") ?: "1.0.0-SNAPSHOT"
 
 // The tests on the real services run with the others, and skip what has no account in the
 // environment. This runs only them.
@@ -45,9 +48,43 @@ tasks.register<Test>("liveTest") {
     }
 }
 
+// The license goes with everything that is published, in the jars and in the POMs
+tasks.withType<Jar>().configureEach {
+    from(layout.projectDirectory.file("LICENSE")) { into("META-INF") }
+}
+publishing.publications.withType<MavenPublication>().configureEach {
+    pom {
+        name = "scrobble"
+        description = "Scrobbles to ListenBrainz and Last.fm from Kotlin Multiplatform"
+        url = "https://github.com/knighthat/scrobble"
+        licenses {
+            license {
+                name = "The Apache License, Version 2.0"
+                url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+            }
+        }
+        developers {
+            developer {
+                id = "knighthat"
+                name = "KnightHat"
+                url = "https://github.com/knighthat"
+            }
+        }
+        scm {
+            url = "https://github.com/knighthat/scrobble"
+            connection = "scm:git:https://github.com/knighthat/scrobble.git"
+        }
+    }
+}
+
 kotlin {
     android {
         namespace = "me.knighthat.scrobble"
+        // Kept in the apps that use the library, when they shrink
+        optimization {
+            consumerKeepRules.publish = true
+            consumerKeepRules.file("consumer-rules.pro")
+        }
         compileSdk {
             version = release(37) { minorApiLevel = 1 }
         }
