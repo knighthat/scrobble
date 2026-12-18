@@ -97,16 +97,20 @@ kotlin {
     jvm {
         compilerOptions.jvmTarget = JvmTarget.JVM_17
     }
-    // Apple
-    iosArm64()
-    iosSimulatorArm64()
-    iosX64()
-    macosArm64()
-    tvosArm64()
-    tvosSimulatorArm64()
-    watchosArm64()
-    watchosDeviceArm64()
-    watchosSimulatorArm64()
+    // Apple. JitPack builds on Linux, where Apple targets publish metadata pointing at jars that are
+    // never built, so consumers get 404s. Only JitPack leaves them out. Anyone building this as a
+    // submodule, on a Mac or not, still gets them.
+    if (System.getenv("JITPACK") != "true") {
+        iosArm64()
+        iosSimulatorArm64()
+        iosX64()
+        macosArm64()
+        tvosArm64()
+        tvosSimulatorArm64()
+        watchosArm64()
+        watchosDeviceArm64()
+        watchosSimulatorArm64()
+    }
     // Linux and Windows without a JVM
     linuxX64()
     linuxArm64()
