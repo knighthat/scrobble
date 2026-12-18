@@ -26,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -56,6 +57,7 @@ abstract class BaseScrobbler internal constructor(
     failures: ListenFailureReporter,
     scope: CoroutineScope,
     private val timeSource: TimeSource,
+    network: NetworkStatus = NetworkStatus { true },
 ) : Scrobbler {
 
     private sealed interface Event {
@@ -82,6 +84,7 @@ abstract class BaseScrobbler internal constructor(
         scope = scope,
         retries = { retryRequests.trySend(Unit) },
         failures = failures,
+        network = network,
     )
 
     init {
@@ -97,6 +100,10 @@ abstract class BaseScrobbler internal constructor(
     final override val user: Flow<String?> get() = sender.user
 
     final override val waiting: Flow<Int> get() = sender.waiting
+
+    final override val sending: StateFlow<Boolean> get() = sender.sending
+
+    final override val signInRejected: Flow<Boolean> get() = sender.signInRejected
 
     final override suspend fun signIn(token: String): SignInResult {
         val trimmed = token.trim()

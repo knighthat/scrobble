@@ -119,6 +119,18 @@ if (session is SessionResult.Signed) {
 `signIn` asks Last.fm whose the key is. To sign in without asking, give the name too:
 `lastFm.signIn(userName, sessionKey)`.
 
+**Failures and retrying.** Pass `failures` to hear of a send that failed, with a `FlushResult` saying
+why and whether `isRetryable`, and `network` to say when the device is offline. A notification's
+retry button calls `sendNow()`; `sending` and `signInRejected` show what it is doing:
+
+```kotlin
+ListenBrainzScrobbler(
+    clientInfo, storage,
+    failures = { failure, isReply -> if (isReply || failure != FlushResult.NO_NETWORK) notify(failure) },
+    network = { connectivity.isOnline() },
+)
+```
+
 With Koin:
 
 ```kotlin

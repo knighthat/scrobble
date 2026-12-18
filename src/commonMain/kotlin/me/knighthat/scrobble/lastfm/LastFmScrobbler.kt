@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import me.knighthat.scrobble.BaseScrobbler
 import me.knighthat.scrobble.ClientInfo
 import me.knighthat.scrobble.ListenFailureReporter
+import me.knighthat.scrobble.NetworkStatus
 import me.knighthat.scrobble.ScrobbleStorage
 import me.knighthat.scrobble.SignInResult
 import me.knighthat.scrobble.defaultHttpClient
@@ -43,6 +44,7 @@ class LastFmScrobbler internal constructor(
     failures: ListenFailureReporter,
     scope: CoroutineScope,
     timeSource: TimeSource,
+    network: NetworkStatus = NetworkStatus { true },
 ) : BaseScrobbler(
     "LastFm",
     client.clientInfo.name,
@@ -51,6 +53,7 @@ class LastFmScrobbler internal constructor(
     failures,
     scope,
     timeSource,
+    network,
 ) {
 
     /**
@@ -58,6 +61,7 @@ class LastFmScrobbler internal constructor(
      * @param clientInfo the app, named in every request
      * @param storage keeps the waiting listens and the account's name
      * @param failures hears of the sends that failed
+     * @param network says whether anything can be sent, like the device being online
      * @param scope should live as long as the app
      */
     constructor(
@@ -67,6 +71,7 @@ class LastFmScrobbler internal constructor(
         storage: ScrobbleStorage,
         httpClient: HttpClient = defaultHttpClient,
         failures: ListenFailureReporter = ListenFailureReporter { _, _ -> },
+        network: NetworkStatus = NetworkStatus { true },
         scope: CoroutineScope = defaultScope(),
     ) : this(
         LastFmClient(httpClient, apiKey, secret, clientInfo),
@@ -74,6 +79,7 @@ class LastFmScrobbler internal constructor(
         failures,
         scope,
         TimeSource.Monotonic,
+        network,
     )
 
     /** The page to open for signing in, which then sends the browser to [callback] with a token. */

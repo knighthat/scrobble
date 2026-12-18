@@ -17,6 +17,7 @@
 package me.knighthat.scrobble
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Instant
 
 /**
@@ -33,6 +34,15 @@ interface Scrobbler {
 
     /** How many listens of the signed in account are waiting to be sent. */
     val waiting: Flow<Int>
+
+    /** Whether the waiting listens are being sent now, for a retry button to show it. */
+    val sending: StateFlow<Boolean>
+
+    /**
+     * Whether the service refused the token signed in with. Nothing is sent until the user signs in
+     * again or asks to send ([sendNow]), so a failure notification can tell which of the two to offer.
+     */
+    val signInRejected: Flow<Boolean>
 
     /**
      * Signs in with [token], which the app keeps: it is held in memory only, so call this on every

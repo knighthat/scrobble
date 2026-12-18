@@ -68,8 +68,12 @@ fun interface ListenFailureReporter {
     fun report(failure: FlushResult, isReply: Boolean)
 }
 
-/** Whether anything can be sent now. */
-internal fun interface NetworkStatus {
+/**
+ * Whether anything can be sent now. Without one, every send is tried; with one, a send made while
+ * it says no isn't tried and ends as [FlushResult.NO_NETWORK], which the user is told of only when
+ * they asked to send.
+ */
+fun interface NetworkStatus {
 
     fun isAvailable(): Boolean
 }
@@ -105,6 +109,9 @@ internal class QueuedSender(
 
     /** The token the service last refused, `null` when none was. */
     val rejectedToken: StateFlow<String?> = _rejectedToken.asStateFlow()
+
+    /** Whether the service refused the token last used. */
+    val signInRejected: Flow<Boolean> get() = rejectedToken.map { it != null }
 
     /** Whether the waiting listens are being sent. */
     val sending: StateFlow<Boolean> = _sending.asStateFlow()
