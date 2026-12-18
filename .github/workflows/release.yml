@@ -4,8 +4,8 @@
 name: Release
 
 # JitPack publishes a git tag the first time somebody asks for it, so a release is a tag. This
-# makes one named after the day, vYYYY.MM.DD, when something that can change a result has
-# changed since the last. Running it by hand does the same, and does nothing twice in a day.
+# makes one tagged after the day, vYYYY.MM.DD and titled YYYY.MM.DD, when something that can
+# change a result has changed since the last. Running it by hand does the same, and does nothing twice in a day.
 on:
   schedule:
     - cron: '0 3 * * *'
@@ -68,7 +68,7 @@ jobs:
         run: |
           git tag "$TAG"
           git push origin "$TAG"
-          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          gh release create "$TAG" --verify-tag --title "${TAG#v}" --generate-notes
         env:
           TAG: ${{ steps.decide.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
