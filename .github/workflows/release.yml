@@ -3,9 +3,8 @@
 
 name: Release
 
-# JitPack publishes a git tag the first time somebody asks for it, so a release is a tag. This
-# makes one tagged after the day, vYYYY.MM.DD and titled YYYY.MM.DD, when something that can
-# change a result has changed since the last. Running it by hand does the same, and does nothing twice in a day.
+# A release is a git tag. This makes one tagged after the day, vYYYY.MM.DD and titled YYYY.MM.DD,
+# and publishes it to Maven Central, when something that can change a result has changed since the last. Running it by hand does the same, and does nothing twice in a day.
 on:
   schedule:
     - cron: '0 3 * * *'
@@ -22,6 +21,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      tag: ${{ steps.decide.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -73,13 +75,27 @@ jobs:
           TAG: ${{ steps.decide.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
 
-      # Asks JitPack to build it now, so a failure shows here and the first user doesn't wait
-      - name: Build on JitPack
-        if: steps.decide.outputs.release == 'true'
-        run: |
-          curl -sS --max-time 900 "https://jitpack.io/api/builds/com.github.${GITHUB_REPOSITORY%%/*}/${GITHUB_REPOSITORY##*/}/$TAG" || true
-          curl -sS --max-time 1200 -o /dev/null -w '%{http_code}\n' \
-            "https://jitpack.io/com/github/$GITHUB_REPOSITORY/$TAG/build.log" \
-            || echo "::warning::JitPack did not answer, check https://jitpack.io/#$GITHUB_REPOSITORY"
+  # Apple targets only build on a Mac, so everything is published from here
+  maven-central:
+    needs: release
+    if: needs.release.outputs.release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Publish
+        run: VERSION="${TAG#v}" ./gradlew publishAndReleaseToMavenCentral --no-configuration-cache
         env:
-          TAG: ${{ steps.decide.outputs.tag }}
+          # The tag without its v, Maven Central doesn't take a version twice
+          TAG: ${{ needs.release.outputs.tag }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}

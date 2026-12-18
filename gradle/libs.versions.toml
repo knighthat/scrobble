@@ -6,6 +6,7 @@ agp = "9.5.3"
 coroutines = "1.11.0"
 io = "0.9.0"
 kotlin = "2.5.0"
+maven-publish = "0.37.0"
 ktor = "3.6.2"
 minSdk = "24"
 serialization = "1.13.0"
@@ -30,3 +31,4 @@ ktor-client-winhttp = { module = "io.ktor:ktor-client-winhttp", version.ref = "k
 android-kotlin-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+maven-publish = { id = "com.vanniktech.maven.publish", version.ref = "maven-publish" }

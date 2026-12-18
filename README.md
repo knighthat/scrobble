@@ -35,18 +35,18 @@ Node.js, native Linux, Windows and macOS, and Apple devices.
 
 ## Implement
 
-Releases are on [JitPack](https://jitpack.io/#knighthat/scrobble), one tag a day named
-`vYYYY.MM.DD` when something changed. Take the newest from the
+Releases are on [Maven Central](https://central.sonatype.com/artifact/me.knighthat/scrobble), one
+version a day named `YYYY.MM.DD` when something changed. Take the newest from the
 [releases](https://github.com/knighthat/scrobble/releases).
 
-Add the repository, in `settings.gradle.kts`:
+Maven Central is a default repository in most projects. If yours doesn't have it, in
+`settings.gradle.kts`:
 
 ```kotlin
 dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
     }
 }
 ```
@@ -57,7 +57,7 @@ Then the library. In a Kotlin Multiplatform project, once, in the common source 
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("com.github.knighthat:scrobble:<version>")
+            implementation("me.knighthat:scrobble:<version>")
         }
     }
 }
@@ -65,11 +65,41 @@ kotlin {
 
 In an Android or a JVM only project, the same line goes in `dependencies { }`.
 
-JitPack builds on Linux, so there are no Apple artifacts (iOS, macOS, tvOS and watchOS). The
-group is `com.github.knighthat`, not `me.knighthat`.
-
 On Android, the library brings a consumer rule for R8, and `androidx.startup` gives
 `DefaultScrobbleStorage` its context, so don't turn it off.
+
+### As a submodule
+
+Instead of Maven Central, put the repository in your project and let Gradle build it with your app.
+
+Add it, and commit `.gitmodules` and the new folder:
+
+```sh
+git submodule add https://github.com/knighthat/scrobble.git scrobble
+git submodule update --init
+```
+
+Whoever clones your project then runs `git clone --recurse-submodules`, or
+`git submodule update --init` after a plain clone. To move to a newer version, `cd scrobble`,
+check out a tag or a commit, and commit the change in your project.
+
+Include it in `settings.gradle.kts`, which replaces the dependency from Maven Central:
+
+```kotlin
+includeBuild("scrobble")
+```
+
+Then depend on it as `me.knighthat:scrobble`, the group the build has on its own. Gradle swaps in
+the submodule for the dependency, so no version is needed:
+
+```kotlin
+commonMain.dependencies {
+    implementation("me.knighthat:scrobble")
+}
+```
+
+The submodule is built with your project's Gradle, not its own wrapper, and with JDK 21 or newer. [`examples`](examples) is set up the same way, with
+`includeBuild("..")`.
 
 ## Use
 

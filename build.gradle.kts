@@ -22,12 +22,12 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.android.kotlin.multiplatform.library)
-    // What JitPack builds, every target this machine can build is published
-    `maven-publish`
+    // Publishes every target this machine can build, to Maven Central
+    alias(libs.plugins.maven.publish)
 }
 
 group = "me.knighthat"
-// A release is a git tag, and JitPack gives its name here. Anything else is not a release.
+// The release workflow gives the version, anything else is not a release.
 version = System.getenv("VERSION") ?: "1.0.0-SNAPSHOT"
 
 // The tests on the real services run with the others, and skip what has no account in the
@@ -52,7 +52,12 @@ tasks.register<Test>("liveTest") {
 tasks.withType<Jar>().configureEach {
     from(layout.projectDirectory.file("LICENSE")) { into("META-INF") }
 }
-publishing.publications.withType<MavenPublication>().configureEach {
+mavenPublishing {
+    coordinates("me.knighthat", "scrobble", version.toString())
+    // Needs the account of the Central Portal in the environment, only a release has it
+    publishToMavenCentral()
+    // Needs the key in the environment, local builds go without
+    if (providers.gradleProperty("signingInMemoryKey").isPresent) signAllPublications()
     pom {
         name = "scrobble"
         description = "Scrobbles to ListenBrainz and Last.fm from Kotlin Multiplatform"
@@ -77,6 +82,7 @@ publishing.publications.withType<MavenPublication>().configureEach {
     }
 }
 
+
 kotlin {
     android {
         namespace = "me.knighthat.scrobble"
@@ -97,20 +103,16 @@ kotlin {
     jvm {
         compilerOptions.jvmTarget = JvmTarget.JVM_17
     }
-    // Apple. JitPack builds on Linux, where Apple targets publish metadata pointing at jars that are
-    // never built, so consumers get 404s. Only JitPack leaves them out. Anyone building this as a
-    // submodule, on a Mac or not, still gets them.
-    if (System.getenv("JITPACK") != "true") {
-        iosArm64()
-        iosSimulatorArm64()
-        iosX64()
-        macosArm64()
-        tvosArm64()
-        tvosSimulatorArm64()
-        watchosArm64()
-        watchosDeviceArm64()
-        watchosSimulatorArm64()
-    }
+    // Apple, only built on a Mac
+    iosArm64()
+    iosSimulatorArm64()
+    iosX64()
+    macosArm64()
+    tvosArm64()
+    tvosSimulatorArm64()
+    watchosArm64()
+    watchosDeviceArm64()
+    watchosSimulatorArm64()
     // Linux and Windows without a JVM
     linuxX64()
     linuxArm64()
