@@ -16,13 +16,17 @@
 
 package me.knighthat.scrobble.lastfm
 
+import io.ktor.util.logging.KtorSimpleLogger
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import me.knighthat.scrobble.QueuedListen
 import me.knighthat.scrobble.ScrobbleService
 import me.knighthat.scrobble.SendResult
 import me.knighthat.scrobble.Track
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
+
+private val LOGGER = KtorSimpleLogger("LastFm")
 
 /** Last.fm counts only songs longer than this. */
 private val SHORTEST_SCROBBLE = 30.seconds
@@ -33,45 +37,58 @@ private val SHORTEST_SCROBBLE = 30.seconds
  * @param primaryArtist the artist a song is counted for, [Track.firstArtist] by default,
  * else every artist as one text
  */
+@OptIn(ExperimentalScrobbleApi::class)
 internal class LastFmService(
-    private val client: LastFmClient,
+    private val lastFm: LastFm,
     private val primaryArtist: suspend (Track) -> String = { track ->
         track.firstArtist?.takeIf { it.isNotBlank() } ?: track.artist
     },
 ) : ScrobbleService {
 
-    override val batchSize: Int = LastFmClient.MAX_SCROBBLES
+    override val batchSize: Int = LastFmTransport.MAX_SCROBBLES
 
     override suspend fun artistOf(track: Track): String = primaryArtist(track)
 
     override fun accepts(track: Track, startedAt: Instant): Boolean =
         track.duration?.let { it > SHORTEST_SCROBBLE } ?: true
 
-    override suspend fun nowPlaying(token: String, track: Track): SendResult {
-        val playing = LastFmTrack(track.artist, track.title, track.album, track.duration)
-        return client.updateNowPlaying(token, playing).toSendResult()
-    }
+    override suspend fun nowPlaying(token: String, track: Track): SendResult =
+        lastFm.track
+            .updateNowPlaying(token, track.artist, track.title, track.album, track.duration)
+            .toSendResult {}
 
     override suspend fun submit(token: String, listens: List<QueuedListen>): SendResult =
-        client.scrobble(
+        lastFm.track.scrobble(
             token,
             listens.map {
-                LastFmTrack(
+                LastFmScrobble(
                     artist = it.artist,
                     title = it.track,
+                    startedAt = Instant.fromEpochSeconds(it.listenedAt),
                     album = it.album,
                     duration = it.durationMs?.milliseconds,
-                    startedAt = Instant.fromEpochSeconds(it.listenedAt),
                 )
-            }
-        ).toSendResult()
+            },
+        ).toSendResult {
+            // Last.fm takes a request and may still leave songs out, like ones too old
+            val ignored = it.attributes?.ignored ?: 0
+            if (ignored > 0) LOGGER.warn("Last.fm ignored $ignored songs")
+        }
 
-    private fun LastFmResult.toSendResult(): SendResult = when (this) {
-        LastFmResult.Accepted -> SendResult.Accepted
-        LastFmResult.SessionRejected -> SendResult.SignInRejected
-        LastFmResult.Rejected -> SendResult.Rejected
-        LastFmResult.RateLimited -> SendResult.RateLimited
-        LastFmResult.Unreachable -> SendResult.Unreachable
-        is LastFmResult.Refused -> SendResult.Refused
-    }
+    private inline fun <T> LastFmAnswer<T>.toSendResult(onAccepted: (T) -> Unit): SendResult =
+        when (this) {
+            is LastFmAnswer.Success -> {
+                onAccepted(body)
+                SendResult.Accepted
+            }
+
+            LastFmAnswer.Unreachable -> SendResult.Unreachable
+            is LastFmAnswer.Refused -> when (code) {
+                9 -> SendResult.SignInRejected
+                // Parameters or a resource it can't make sense of
+                6, 7 -> SendResult.Rejected
+                29, 429 -> SendResult.RateLimited
+                else -> SendResult.Refused(code)
+            }
+        }
 }

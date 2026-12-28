@@ -14,13 +14,16 @@
  * limitations under the License.
  */
 
+@file:OptIn(me.knighthat.scrobble.ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble.listenbrainz
 
+import me.knighthat.scrobble.ListenBrainz
+import me.knighthat.scrobble.RequestLimiter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
-import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
@@ -36,6 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -43,28 +47,25 @@ import kotlin.time.Instant
 
 private val CLIENT_INFO = ClientInfo("Player", "1.0", "dev@example.com")
 
-class ListenBrainzClientTest {
+class ListenBrainzRequestTest {
 
     private val requests = mutableListOf<HttpRequestData>()
 
     private fun client(
+        limiter: RequestLimiter = RequestLimiter(window = Duration.ZERO, attempts = 1),
         answer: MockRequestHandleScope.() -> HttpResponseData,
-    ): ListenBrainzClient {
+    ): ListenBrainz {
         val engine = MockEngine { request ->
             requests += request
             answer()
         }
-        // Retries like the app's client, which the requests turn off
-        val http = HttpClient(engine) {
-            install(HttpRequestRetry) {
-                retryOnServerErrors(3)
-                constantDelay(1)
-            }
+        return ListenBrainz(CLIENT_INFO) {
+            httpClient = HttpClient(engine)
+            this.limiter = limiter
         }
-        return ListenBrainzClient(http, CLIENT_INFO, minInterval = Duration.ZERO)
     }
 
-    private val listen = Listen(
+    private val listen = ListenBrainzSubmission(
         artist = "Neon Coast",
         track = "Aurora",
         release = "Tides",
@@ -76,10 +77,13 @@ class ListenBrainzClientTest {
         Json.parseToJsonElement((request.body as TextContent).text)
 
     @Test
-    fun aValidTokenSaysWhoseItIs() = runTest {
+    fun aTokenIsSentInItsHeader() = runTest {
         val client = client { respond("""{"code":200,"valid":true,"user_name":"coast"}""") }
 
-        assertEquals(TokenCheck.Valid("coast"), client.validateToken("abc-123"))
+        val answer = client.users.validateToken("abc-123")
+
+        assertIs<ListenBrainzAnswer.Success<ListenBrainzTokenInfo>>(answer)
+        assertEquals("coast", answer.body.userName)
         val request = requests.single()
         assertEquals(HttpMethod.Get, request.method)
         assertEquals("https://api.listenbrainz.org/1/validate-token", request.url.toString())
@@ -93,34 +97,19 @@ class ListenBrainzClientTest {
     }
 
     @Test
-    fun anUnknownTokenIsInvalid() = runTest {
-        val client = client { respond("""{"code":200,"valid":false}""") }
-
-        assertEquals(TokenCheck.Invalid, client.validateToken("abc"))
-    }
-
-    @Test
-    fun textNoHeaderCanCarryIsInvalidWithoutAsking() = runTest {
+    fun textNoHeaderCanCarryIsRefusedWithoutAsking() = runTest {
         val client = client { respond("") }
 
-        assertEquals(TokenCheck.Invalid, client.validateToken("two words"))
-        assertEquals(TokenCheck.Invalid, client.validateToken(""))
+        assertEquals(ListenBrainzAnswer.Refused(401), client.users.validateToken("two words"))
+        assertEquals(ListenBrainzAnswer.Refused(401), client.users.validateToken(""))
         assertTrue(requests.isEmpty())
-    }
-
-    @Test
-    fun aServerErrorSaysNothingAboutTheToken() = runTest {
-        val client = client { respond("oops", HttpStatusCode.BadGateway) }
-
-        assertEquals(TokenCheck.Refused(502), client.validateToken("abc"))
-        assertEquals(1, requests.size)
     }
 
     @Test
     fun aSingleListenCarriesItsTimeAndDetails() = runTest {
         val client = client { respond("""{"status":"ok"}""") }
 
-        assertEquals(SubmitResult.Accepted, client.submit("abc", ListenType.SINGLE, listOf(listen)))
+        assertEquals(ListenBrainzAnswer.Success(200, Unit), client.users.submitListens("abc", ListenBrainzListenType.Single, listOf(listen)))
         val expected = """
             {"listen_type":"single","payload":[{"listened_at":1700000000,"track_metadata":{
             "artist_name":"Neon Coast","track_name":"Aurora","release_name":"Tides",
@@ -134,41 +123,22 @@ class ListenBrainzClientTest {
     fun theSongPlayingNowCarriesNoTime() = runTest {
         val client = client { respond("""{"status":"ok"}""") }
 
-        client.submit("abc", ListenType.PLAYING_NOW, listOf(listen))
+        client.users.submitListens("abc", ListenBrainzListenType.PlayingNow, listOf(listen))
 
         assertTrue("listened_at" !in (requests.single().body as TextContent).text)
     }
 
     @Test
-    fun eachRefusalHasItsResult() = runTest {
-        val answers = mapOf(
-            HttpStatusCode.Unauthorized to SubmitResult.InvalidToken,
-            HttpStatusCode.BadRequest to SubmitResult.Rejected,
-            HttpStatusCode.InternalServerError to SubmitResult.Refused(500),
-        )
-        for ([status, result] in answers) {
-            requests.clear()
-            val client = client { respond("", status) }
-
-            assertEquals(result, client.submit("abc", ListenType.SINGLE, listOf(listen)))
-            assertEquals(1, requests.size)
-        }
-    }
-
-    @Test
-    fun anAccountWithoutAVerifiedEmailIsNotABadToken() = runTest {
-        // As the server answered on 2026-11-30, for a token it calls valid
+    fun aRefusalCarriesItsStatusAndTextAndIsNotSentAgain() = runTest {
         val client = client {
-            respond(
-                """{"code":401,"error":"The listens were rejected because your MetaBrainz account does not have a verified email address."}""",
-                HttpStatusCode.Unauthorized,
-            )
+            respond("""{"code":401,"error":"Invalid authorization token."}""", HttpStatusCode.Unauthorized)
         }
 
         assertEquals(
-            SubmitResult.EmailNotVerified,
-            client.submit("abc", ListenType.SINGLE, listOf(listen))
+            ListenBrainzAnswer.Refused(401, "Invalid authorization token."),
+            client.users.submitListens("abc", ListenBrainzListenType.Single, listOf(listen)),
         )
+        assertEquals(1, requests.size)
     }
 
     @Test
@@ -176,32 +146,31 @@ class ListenBrainzClientTest {
         val client = client { respond("<html>Sign in to the Wi-Fi</html>") }
 
         assertEquals(
-            SubmitResult.Refused(200),
-            client.submit("abc", ListenType.SINGLE, listOf(listen))
+            ListenBrainzAnswer.Refused(200),
+            client.users.submitListens("abc", ListenBrainzListenType.Single, listOf(listen)),
         )
     }
 
     @Test
-    fun noRequestIsMadeWhileTheServerAsksToBeLeftAlone() = runTest {
-        val client = client {
-            respond(
-                "",
-                HttpStatusCode.TooManyRequests,
-                headersOf("X-RateLimit-Reset-In", "30"),
-            )
+    fun nothingIsSentWhileTheServerAsksToBeLeftAlone() = runTest {
+        val limiter = RequestLimiter(1, Duration.ZERO, 1, testScheduler.timeSource)
+        val client = client(limiter) {
+            respond("", HttpStatusCode.TooManyRequests, headersOf("X-RateLimit-Reset-In", "30"))
         }
 
         repeat(2) {
-            val result = client.submit("abc", ListenType.SINGLE, listOf(listen))
-            assertTrue(result is SubmitResult.RateLimited)
+            val result = client.users.submitListens("abc", ListenBrainzListenType.Single, listOf(listen))
+            assertEquals(ListenBrainzAnswer.RateLimited(30.seconds), result)
         }
-        assertEquals(1, requests.size)
+
+        assertEquals(30_000, testScheduler.currentTime)
+        assertEquals(2, requests.size)
     }
 
     @Test
     fun severalListensNeedAnImport() = runTest {
         assertFailsWith<IllegalArgumentException> {
-            client { respond("") }.submit("abc", ListenType.SINGLE, listOf(listen, listen))
+            client { respond("") }.users.submitListens("abc", ListenBrainzListenType.Single, listOf(listen, listen))
         }
     }
 }

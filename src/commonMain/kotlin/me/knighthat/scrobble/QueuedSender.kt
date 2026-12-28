@@ -80,9 +80,8 @@ fun interface NetworkStatus {
 
 /**
  * Tells one [service] what the user listens to. A listen is saved to [queue] first and leaves it
- * once the service takes it, so none is lost while offline. A sign in the service rejects isn't
- * tried again until the user signs in again, asks to try again ([sendNow]) or the app restarts.
- * Nothing is sent without a network. Failures go to [failures]; the song playing now only reports
+ * once the service takes it, so none is lost while offline. What becomes of those it doesn't take
+ * is for [rules] to say. Nothing is sent without a network. Failures go to [failures]; the song playing now only reports
  * what is wrong with the account, nothing is lost otherwise, and being offline is only said to a
  * user asking to send.
  *
@@ -97,6 +96,7 @@ internal class QueuedSender(
     private val queue: ListenQueue,
     private val settings: ScrobbleSettings,
     private val scope: CoroutineScope,
+    private val rules: RetryRules = DefaultRetryRules,
     private val retries: ListenRetryScheduler = ListenRetryScheduler {},
     private val failures: ListenFailureReporter = ListenFailureReporter { _, _ -> },
     private val network: NetworkStatus = NetworkStatus { true },
@@ -106,6 +106,12 @@ internal class QueuedSender(
     private val flushing = Mutex()
     private val _rejectedToken = MutableStateFlow<String?>(null)
     private val _sending = MutableStateFlow(false)
+
+    /** What a send ends with while the rules hold the listens back, `null` while they don't. */
+    private var held: FlushResult? = null
+
+    /** Sends that failed in a row. */
+    private var attempts = 0
 
     /** The token the service last refused, `null` when none was. */
     val rejectedToken: StateFlow<String?> = _rejectedToken.asStateFlow()
@@ -136,7 +142,13 @@ internal class QueuedSender(
         // Never sent later, it is only true now
         val playing = track.copy(artist = service.artistOf(track))
         when (service.nowPlaying(account.token, playing)) {
-            SendResult.SignInRejected -> reject(account.token, isReply = false)
+            SendResult.SignInRejected -> {
+                _rejectedToken.value = account.token
+                val failure = SendFailure(SendFailure.Reason.SignInRejected, null, 0, 1)
+                if (rules.decide(failure) == RetryAction.Hold) held = FlushResult.SIGN_IN_REJECTED
+                fail(FlushResult.SIGN_IN_REJECTED, isReply = false)
+            }
+
             SendResult.EmailNotVerified ->
                 fail(FlushResult.EMAIL_NOT_VERIFIED, isReply = false)
 
@@ -160,7 +172,7 @@ internal class QueuedSender(
                 songId = track.songId.ifEmpty { null },
             )
         )
-        send()
+        flush()
     }
 
     /**
@@ -170,36 +182,34 @@ internal class QueuedSender(
     suspend fun signIn(user: String, token: String) {
         queue.retain(settings.key(), user)
         settings.signIn(user, token)
-        _rejectedToken.value = null
+        forgetFailures()
         logger.info("Signed in")
-        launch { send() }
+        launch { flush() }
     }
 
     /** Signs out, the waiting listens are dropped. */
     suspend fun signOut() {
         queue.clear(settings.key())
         settings.signOut()
-        _rejectedToken.value = null
+        forgetFailures()
         logger.info("Signed out")
     }
 
     /**
-     * Like [send], for the user asking: a token the server refused is tried once more, and every
-     * failure is reported as the answer.
+     * Like [send], for the user asking: what is held back is tried once more, and every failure is
+     * reported as the answer.
      */
     suspend fun sendNow(): FlushResult {
         _rejectedToken.value = null
-        return send(isReply = true)
+        held = null
+        return flush(isReply = true)
     }
 
-    /** Sends the waiting listens, and plans another try when this one may succeed later. */
-    suspend fun send(): FlushResult = send(isReply = false)
-
-    /** Sends the waiting listens of the signed in account, oldest first. */
+    /**
+     * Sends the waiting listens of the signed in account, oldest first, and plans another try when
+     * the rules ask for one.
+     */
     suspend fun flush(): FlushResult = flush(isReply = false)
-
-    private suspend fun send(isReply: Boolean): FlushResult =
-        flush(isReply).also { if (it.isRetryable) retries.schedule() }
 
     private suspend fun flush(isReply: Boolean): FlushResult = flushing.withLock {
         _sending.value = true
@@ -211,47 +221,81 @@ internal class QueuedSender(
     }
 
     private suspend fun sendWaiting(isReply: Boolean): FlushResult {
+        // How many are left to send one at a time, to find the one the service can't read
+        var alone = 0
         while (true) {
             if (!settings.isEnabled()) return FlushResult.OFF
             val account = settings.account() ?: return FlushResult.SIGNED_OUT
             val batch = queue.list(account.key)
                 .filter { it.user == account.user }
-                .take(service.batchSize)
+                .take(if (alone > 0) 1 else service.batchSize)
             if (batch.isEmpty()) return FlushResult.DONE
-            // Reported when the server refused it, not again for every listen after
-            if (account.token == _rejectedToken.value) return FlushResult.SIGN_IN_REJECTED
-            if (!network.isAvailable())
+            // Reported when it was held, not again for every listen after
+            held?.let { return it }
+            if (!network.isAvailable()) {
+                retries.schedule()
                 return if (isReply)
                     fail(FlushResult.NO_NETWORK, isReply = true)
                 else
                     FlushResult.NO_NETWORK
-
-            when (service.submit(account.token, batch)) {
-                SendResult.Accepted -> {
-                    queue.remove(account.key, batch)
-                    logger.info("Sent ${batch.size} listens")
-                }
-
-                SendResult.Rejected -> {
-                    // Kept, they would hold back every listen after them for good
-                    queue.remove(account.key, batch)
-                    logger.warn("The service rejected ${batch.size} listens, dropped")
-                }
-
-                SendResult.SignInRejected -> return reject(account.token, isReply)
-                SendResult.EmailNotVerified ->
-                    return fail(FlushResult.EMAIL_NOT_VERIFIED, isReply)
-
-                SendResult.RateLimited -> return fail(FlushResult.RATE_LIMITED, isReply)
-                SendResult.Unreachable -> return fail(FlushResult.UNREACHABLE, isReply)
-                SendResult.Refused -> return fail(FlushResult.REFUSED, isReply)
             }
+
+            val result = service.submit(account.token, batch)
+            val reason = when (result) {
+                SendResult.Accepted -> null
+                SendResult.Rejected -> SendFailure.Reason.Invalid
+                SendResult.SignInRejected -> SendFailure.Reason.SignInRejected
+                SendResult.EmailNotVerified -> SendFailure.Reason.EmailNotVerified
+                SendResult.RateLimited -> SendFailure.Reason.RateLimited
+                SendResult.Unreachable -> SendFailure.Reason.Unreachable
+                is SendResult.Refused -> SendFailure.Reason.ServerError
+            }
+            if (reason == null) {
+                queue.remove(account.key, batch)
+                logger.info("Sent ${batch.size} listens")
+                attempts = 0
+                if (alone > 0) alone--
+                continue
+            }
+            // One listen the service can't read refuses all that are sent with it
+            if (reason == SendFailure.Reason.Invalid && batch.size > 1) {
+                alone = batch.size
+                continue
+            }
+
+            if (reason == SendFailure.Reason.SignInRejected) _rejectedToken.value = account.token
+            val outcome = when (reason) {
+                SendFailure.Reason.Unreachable -> FlushResult.UNREACHABLE
+                SendFailure.Reason.RateLimited -> FlushResult.RATE_LIMITED
+                SendFailure.Reason.SignInRejected -> FlushResult.SIGN_IN_REJECTED
+                SendFailure.Reason.EmailNotVerified -> FlushResult.EMAIL_NOT_VERIFIED
+                SendFailure.Reason.ServerError, SendFailure.Reason.Invalid -> FlushResult.REFUSED
+            }
+            val code = (result as? SendResult.Refused)?.code
+            when (rules.decide(SendFailure(reason, code, batch.size, ++attempts))) {
+                RetryAction.Drop -> {
+                    queue.remove(account.key, batch)
+                    logger.warn("Dropped ${batch.size} listens: $reason")
+                    attempts = 0
+                    // Only the listens were at fault, the next ones may well go through
+                    if (reason == SendFailure.Reason.Invalid) {
+                        if (alone > 0) alone--
+                        continue
+                    }
+                    retries.schedule()
+                }
+
+                RetryAction.Hold -> held = outcome
+                RetryAction.Resend -> retries.schedule()
+            }
+            return fail(outcome, isReply)
         }
     }
 
-    private fun reject(token: String, isReply: Boolean): FlushResult {
-        _rejectedToken.value = token
-        return fail(FlushResult.SIGN_IN_REJECTED, isReply)
+    private fun forgetFailures() {
+        _rejectedToken.value = null
+        held = null
+        attempts = 0
     }
 
     private fun fail(failure: FlushResult, isReply: Boolean): FlushResult {

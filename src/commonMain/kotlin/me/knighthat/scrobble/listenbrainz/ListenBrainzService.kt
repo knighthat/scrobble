@@ -16,18 +16,20 @@
 
 package me.knighthat.scrobble.listenbrainz
 
+import io.ktor.http.HttpStatusCode
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import me.knighthat.scrobble.QueuedListen
 import me.knighthat.scrobble.ScrobbleService
 import me.knighthat.scrobble.SendResult
 import me.knighthat.scrobble.Track
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
 
-/** Most waiting listens sent in one request, well under what ListenBrainz takes. */
 private const val BATCH_SIZE = 100
 
 /** ListenBrainz, where a song is sent with everyone credited as one text. */
-internal class ListenBrainzService(private val client: ListenBrainzClient) : ScrobbleService {
+@OptIn(ExperimentalScrobbleApi::class)
+internal class ListenBrainzService(private val listenBrainz: ListenBrainz) : ScrobbleService {
 
     override val batchSize: Int = BATCH_SIZE
 
@@ -36,34 +38,49 @@ internal class ListenBrainzService(private val client: ListenBrainzClient) : Scr
         startedAt >= Listen.EARLIEST
 
     override suspend fun nowPlaying(token: String, track: Track): SendResult {
-        val listen = Listen(track.artist, track.title, track.album, track.duration)
-        return client.submit(token, ListenType.PLAYING_NOW, listOf(listen)).toSendResult()
+        val listen = ListenBrainzSubmission(
+            track.artist,
+            track.title,
+            release = track.album,
+            duration = track.duration,
+        )
+        return send(token, ListenBrainzListenType.PlayingNow, listOf(listen))
     }
 
-    override suspend fun submit(token: String, listens: List<QueuedListen>): SendResult {
-        val type = if (listens.size == 1) ListenType.SINGLE else ListenType.IMPORT
-        return client.submit(
+    override suspend fun submit(token: String, listens: List<QueuedListen>): SendResult =
+        send(
             token,
-            type,
+            if (listens.size == 1) ListenBrainzListenType.Single else ListenBrainzListenType.Import,
             listens.map {
-                Listen(
+                ListenBrainzSubmission(
                     artist = it.artist,
                     track = it.track,
+                    listenedAt = Instant.fromEpochSeconds(it.listenedAt),
                     release = it.album,
                     duration = it.durationMs?.milliseconds,
-                    listenedAt = Instant.fromEpochSeconds(it.listenedAt),
                 )
-            }
-        ).toSendResult()
-    }
+            },
+        )
 
-    private fun SubmitResult.toSendResult(): SendResult = when (this) {
-        SubmitResult.Accepted -> SendResult.Accepted
-        SubmitResult.InvalidToken -> SendResult.SignInRejected
-        SubmitResult.EmailNotVerified -> SendResult.EmailNotVerified
-        SubmitResult.Rejected -> SendResult.Rejected
-        is SubmitResult.RateLimited -> SendResult.RateLimited
-        SubmitResult.Unreachable -> SendResult.Unreachable
-        is SubmitResult.Refused -> SendResult.Refused
-    }
+    private suspend fun send(
+        token: String,
+        type: ListenBrainzListenType,
+        listens: List<ListenBrainzSubmission>,
+    ): SendResult =
+        when (val answer = listenBrainz.users.submitListens(token, type, listens)) {
+            is ListenBrainzAnswer.Success -> SendResult.Accepted
+            is ListenBrainzAnswer.RateLimited -> SendResult.RateLimited
+            ListenBrainzAnswer.Unreachable -> SendResult.Unreachable
+            is ListenBrainzAnswer.Refused -> when (answer.status) {
+                // The same status for both, only the text tells them apart
+                HttpStatusCode.Unauthorized.value ->
+                    if (answer.error?.contains("verified email", ignoreCase = true) == true)
+                        SendResult.EmailNotVerified
+                    else
+                        SendResult.SignInRejected
+
+                HttpStatusCode.BadRequest.value -> SendResult.Rejected
+                else -> SendResult.Refused(answer.status)
+            }
+        }
 }

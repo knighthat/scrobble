@@ -16,16 +16,21 @@
 
 package me.knighthat.scrobble.lastfm
 
+import me.knighthat.scrobble.Scrobbler
+import me.knighthat.scrobble.SignInResult
 import kotlin.time.Duration
 import kotlin.time.Instant
 import me.knighthat.scrobble.ExperimentalScrobbleApi
 
 /**
  * Last.fm's API, grouped as Last.fm groups it. A `sessionKey` comes from signing in. Sending
- * scrobbles is better left to the scrobbler, which keeps what couldn't be sent.
+ * scrobbles is better left to [Scrobbler.scrobble], which keeps what couldn't be sent.
  */
 @ExperimentalScrobbleApi
-interface LastFm {
+interface LastFm : Scrobbler {
+
+    /** Signs in as [userName] with [sessionKey], without asking Last.fm. */
+    suspend fun signIn(userName: String, sessionKey: String): SignInResult
 
     val auth: Auth
     val album: Album
@@ -38,6 +43,15 @@ interface LastFm {
     val user: User
 
     interface Auth {
+
+        /**
+         * The page where the user lets the app in, which then sends the browser to [callback] with
+         * a token for [getSession].
+         */
+        fun authorizeUrl(callback: String): String
+
+        /** Whose [sessionKey] is. */
+        suspend fun getSessionUser(sessionKey: String): LastFmAnswer<LastFmUserInfo>
 
         /** Trades [token], which the user let the app in with, for their session. */
         suspend fun getSession(token: String): SessionResult
@@ -241,7 +255,7 @@ interface LastFm {
 
     interface Track {
 
-        /** Adds [scrobbles], 50 at most, to the history. Unlike the scrobbler, nothing is kept. */
+        /** Adds [scrobbles], 50 at most, to the history. Unlike [Scrobbler.scrobble], nothing is kept. */
         suspend fun scrobble(
             sessionKey: String,
             scrobbles: List<LastFmScrobble>,

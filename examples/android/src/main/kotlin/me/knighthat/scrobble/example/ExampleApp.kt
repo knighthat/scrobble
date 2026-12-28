@@ -14,25 +14,33 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble.example
 
 import android.app.Application
 import me.knighthat.scrobble.ClientInfo
-import me.knighthat.scrobble.DefaultScrobbleStorage
-import me.knighthat.scrobble.Scrobbler
-import me.knighthat.scrobble.listenbrainz.ListenBrainzScrobbler
+import me.knighthat.scrobble.ExperimentalScrobbleApi
+import me.knighthat.scrobble.ListenBrainz
+import me.knighthat.scrobble.PlayTracker
 
 /**
- * One scrobbler for the whole app. Here it is a property, with a dependency injection library it
- * is a `single { ListenBrainzScrobbler(get(), get()) } bind Scrobbler::class`.
+ * One service and one tracker for the whole app. Here they are properties, with a dependency
+ * injection library each is a `single`.
  */
 class ExampleApp : Application() {
 
-    val scrobbler: Scrobbler by lazy {
-        ListenBrainzScrobbler(
-            ClientInfo("ScrobbleExample", "1.0", "https://example.com"),
-            // No context needed, the library gets it when the app starts
-            DefaultScrobbleStorage(),
+    private val info = ClientInfo("ScrobbleExample", "1.0", "https://example.com")
+
+    val listenBrainz by lazy {
+        // The default storage needs no context, the library gets it when the app starts
+        ListenBrainz(info)
+    }
+
+    val tracker by lazy {
+        PlayTracker(
+            onStarted = listenBrainz::nowPlaying,
+            onListened = listenBrainz::scrobble,
         )
     }
 }

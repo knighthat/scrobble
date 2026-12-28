@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalForeignApi::class, ExperimentalScrobbleApi::class)
 
 package me.knighthat.scrobble.example
 
@@ -24,11 +24,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.knighthat.scrobble.ClientInfo
-import me.knighthat.scrobble.DefaultScrobbleStorage
+import me.knighthat.scrobble.ExperimentalScrobbleApi
+import me.knighthat.scrobble.LastFm
+import me.knighthat.scrobble.ListenBrainz
+import me.knighthat.scrobble.ListenFailureReporter
+import me.knighthat.scrobble.PlayTracker
 import me.knighthat.scrobble.Scrobbler
 import me.knighthat.scrobble.Track
-import me.knighthat.scrobble.lastfm.LastFmScrobbler
-import me.knighthat.scrobble.listenbrainz.ListenBrainzScrobbler
 import platform.posix.getenv
 import kotlin.time.Duration.Companion.seconds
 
@@ -41,33 +43,35 @@ private fun env(name: String): String? = getenv(name)?.toKString()
  */
 fun main() = runBlocking {
     val info = ClientInfo("ScrobbleExample", "1.0", "https://example.com")
-    val storage = DefaultScrobbleStorage()
     val track = Track("Aurora", "Neon Coast", album = "Tides", duration = 70.seconds)
-    val scrobblers = mutableListOf<Scrobbler>()
-
-    env("LISTENBRAINZ_TOKEN")?.let {
-        val listenBrainz = ListenBrainzScrobbler(info, storage)
-        println("ListenBrainz: ${listenBrainz.signIn(it)}")
-        scrobblers += listenBrainz
+    // What can be changed of a service goes in its block, here to hear of the sends that failed
+    val report = ListenFailureReporter { result, _ -> println("Couldn't send: $result") }
+    val listenBrainz = env("LISTENBRAINZ_TOKEN")?.let { token ->
+        ListenBrainz(info) { failures = report }
+            .also { println("ListenBrainz: ${it.signIn(token)}") }
     }
     val apiKey = env("LASTFM_API_KEY")
     val secret = env("LASTFM_API_SECRET")
     val sessionKey = env("LASTFM_SESSION_KEY")
-    if (apiKey != null && secret != null && sessionKey != null) {
-        val lastFm = LastFmScrobbler(apiKey, secret, info, storage)
-        println("Last.fm: ${lastFm.signIn(sessionKey)}")
-        scrobblers += lastFm
-    }
+    val lastFm = if (apiKey == null || secret == null || sessionKey == null) null else
+        LastFm(apiKey, secret, info) { failures = report }
+            .also { println("Last.fm: ${it.signIn(sessionKey)}") }
+    val scrobblers = listOfNotNull<Scrobbler>(listenBrainz, lastFm)
     if (scrobblers.isEmpty()) {
         println("Set LISTENBRAINZ_TOKEN, or LASTFM_API_KEY, LASTFM_API_SECRET and LASTFM_SESSION_KEY.")
         return@runBlocking
     }
 
+    // One tracker for every service, and the same calls for each
+    val tracker = PlayTracker(
+        onStarted = { track -> scrobblers.forEach { it.nowPlaying(track) } },
+        onListened = { track, startedAt -> scrobblers.forEach { it.scrobble(track, startedAt) } },
+    )
+
     println("Playing ${track.title}, it counts after 35 seconds")
-    scrobblers.forEach {
-        it.play(track)
-        it.playbackChanged(playing = true)
-    }
+    tracker.play(track)
+    tracker.playbackChanged(playing = true)
     delay(40.seconds)
+
     scrobblers.forEach { println("Waiting: ${it.waiting.first()}, ${it.sendNow()}") }
 }

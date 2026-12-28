@@ -16,37 +16,51 @@
 
 package me.knighthat.scrobble
 
-import io.ktor.client.HttpClient
 import me.knighthat.scrobble.lastfm.LastFm
-import me.knighthat.scrobble.lastfm.LastFmClient
+import me.knighthat.scrobble.lastfm.LastFmTransport
 import me.knighthat.scrobble.lastfm.LastFmImpl
 import me.knighthat.scrobble.listenbrainz.ListenBrainz
-import me.knighthat.scrobble.listenbrainz.ListenBrainzClient
+import me.knighthat.scrobble.listenbrainz.ListenBrainzTransport
 import me.knighthat.scrobble.listenbrainz.ListenBrainzImpl
 
 /**
- * Last.fm's API on its own, without a scrobbler. It paces its requests apart from any
- * scrobbler's, so with one at hand, take its `api` instead.
+ * Last.fm, its API and its queue of listens.
+ *
+ * ```
+ * val lastFm = LastFm(apiKey, secret, clientInfo) {
+ *     storage = DefaultScrobbleStorage()
+ * }
+ * ```
  *
  * @param apiKey the app's API account, with [secret]
- * @param clientInfo the app, named in every request
+ * @param clientInfo the app, named in every request, its name is part of the storage's keys
+ * @param config changes what is otherwise used, see [ServiceConfig]
  */
 @ExperimentalScrobbleApi
 fun LastFm(
     apiKey: String,
     secret: String,
     clientInfo: ClientInfo,
-    httpClient: HttpClient = defaultHttpClient,
-): LastFm = LastFmImpl(LastFmClient(httpClient, apiKey, secret, clientInfo))
+    config: ServiceConfig.() -> Unit = {},
+): LastFm {
+    val settings = ServiceConfig(RequestLimiter(requests = 5)).apply(config)
+    val transport =
+        LastFmTransport(settings.httpClient, apiKey, secret, clientInfo, settings.limiter)
+    return LastFmImpl(transport, settings)
+}
 
 /**
- * ListenBrainz's API on its own, without a scrobbler. It paces its requests apart from any
- * scrobbler's, so with one at hand, take its `api` instead.
+ * ListenBrainz, its API and its queue of listens.
  *
- * @param clientInfo the app, named in every request
+ * @param clientInfo the app, named in every request, its name is part of the storage's keys
+ * @param config changes what is otherwise used, see [ServiceConfig]
  */
 @ExperimentalScrobbleApi
 fun ListenBrainz(
     clientInfo: ClientInfo,
-    httpClient: HttpClient = defaultHttpClient,
-): ListenBrainz = ListenBrainzImpl(ListenBrainzClient(httpClient, clientInfo))
+    config: ServiceConfig.() -> Unit = {},
+): ListenBrainz {
+    val settings = ServiceConfig(RequestLimiter()).apply(config)
+    val transport = ListenBrainzTransport(settings.httpClient, clientInfo, settings.limiter)
+    return ListenBrainzImpl(transport, settings)
+}

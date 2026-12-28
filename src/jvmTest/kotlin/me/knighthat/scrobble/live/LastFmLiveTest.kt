@@ -14,19 +14,20 @@
  * limitations under the License.
  */
 
+@file:OptIn(me.knighthat.scrobble.ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble.live
 
+import me.knighthat.scrobble.LastFm
+import me.knighthat.scrobble.lastfm.LastFmAnswer
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import me.knighthat.scrobble.FakeStorage
 import me.knighthat.scrobble.QueuedListen
 import me.knighthat.scrobble.SendResult
 import me.knighthat.scrobble.SignInResult
-import me.knighthat.scrobble.lastfm.LastFmClient
-import me.knighthat.scrobble.lastfm.LastFmResult
-import me.knighthat.scrobble.lastfm.LastFmScrobbler
 import me.knighthat.scrobble.lastfm.LastFmService
-import me.knighthat.scrobble.lastfm.LastFmTrack
 import me.knighthat.scrobble.lastfm.SessionResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,18 +46,19 @@ class LastFmLiveTest {
 
     private val http = HttpClient()
 
-    private fun client(key: String, secret: String) =
-        LastFmClient(http, key, secret, LIVE_CLIENT_INFO)
-
-    private fun scrobbler(client: LastFmClient, scope: kotlinx.coroutines.CoroutineScope) =
-        LastFmScrobbler(client, FakeStorage(), { _, _ -> }, scope, kotlin.time.TimeSource.Monotonic)
+    private fun lastFm(key: String, secret: String, scope: CoroutineScope? = null) =
+        LastFm(key, secret, LIVE_CLIENT_INFO) {
+            httpClient = http
+            storage = FakeStorage()
+            this.scope = scope
+        }
 
     @Test
     fun aRealSessionKeySignsIn() = runBlocking<Unit> {
         val [key, secret, session] = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
         val scope = newScope()
 
-        val result = scrobbler(client(key, secret), scope).signIn(session)
+        val result = lastFm(key, secret, scope).signIn(session)
 
         scope.close()
         if (result !is SignInResult.Success)
@@ -69,7 +71,7 @@ class LastFmLiveTest {
         val [key, secret] = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
         val scope = newScope()
 
-        val result = scrobbler(client(key, secret), scope).signIn("0".repeat(32))
+        val result = lastFm(key, secret, scope).signIn("0".repeat(32))
 
         scope.close()
         assertEquals(SignInResult.Invalid, result)
@@ -81,7 +83,7 @@ class LastFmLiveTest {
             require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY", "LASTFM_USER")
         val scope = newScope()
 
-        val result = scrobbler(client(key, secret), scope).signIn(user, session)
+        val result = lastFm(key, secret, scope).signIn(user, session)
 
         scope.close()
         assertEquals(SignInResult.Success(user), result)
@@ -91,19 +93,20 @@ class LastFmLiveTest {
     fun aMadeUpSessionKeyIsRejectedWhenSendingASong() = runBlocking<Unit> {
         val [key, secret] = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
 
-        val result = client(key, secret).updateNowPlaying(
+        val result = lastFm(key, secret).track.updateNowPlaying(
             "0".repeat(32),
-            LastFmTrack("Scrobble library", "Live test"),
+            "Scrobble library",
+            "Live test",
         )
 
-        assertEquals(LastFmResult.SessionRejected, result)
+        assertEquals(LastFmAnswer.Refused(9), result)
     }
 
     @Test
     fun aMadeUpTokenIsRefusedForItself() = runBlocking<Unit> {
         val [key, secret] = require("LASTFM_API_KEY", "LASTFM_API_SECRET")
 
-        val result = client(key, secret).session("0".repeat(32))
+        val result = lastFm(key, secret).auth.getSession("0".repeat(32))
 
         // Not for the app's key (10) or the signature (13), which would be a bug here
         assertTrue(result is SessionResult.Refused, "Got $result")
@@ -114,12 +117,15 @@ class LastFmLiveTest {
     fun theSongPlayingNowIsAccepted() = runBlocking<Unit> {
         val [key, secret, session] = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
 
-        val result = client(key, secret).updateNowPlaying(
+        val result = lastFm(key, secret).track.updateNowPlaying(
             session,
-            LastFmTrack("Scrobble library", "Live test", "Tests", 200.seconds),
+            "Scrobble library",
+            "Live test",
+            "Tests",
+            200.seconds,
         )
 
-        assertEquals(LastFmResult.Accepted, result)
+        assertTrue(result is LastFmAnswer.Success, "Got $result")
     }
 
     @Test
@@ -127,7 +133,7 @@ class LastFmLiveTest {
         val [key, secret, session] = require("LASTFM_API_KEY", "LASTFM_API_SECRET", "LASTFM_SESSION_KEY")
         requireSubmitting()
 
-        val result = LastFmService(client(key, secret)).submit(
+        val result = LastFmService(lastFm(key, secret)).submit(
             session,
             listOf(
                 QueuedListen(

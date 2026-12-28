@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble.example
 
 import android.app.Activity
@@ -29,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import me.knighthat.scrobble.SignInResult
 import me.knighthat.scrobble.Track
 import kotlin.time.Duration.Companion.seconds
@@ -37,7 +40,8 @@ import kotlin.time.Duration.Companion.seconds
 class MainActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val scrobbler get() = (application as ExampleApp).scrobbler
+    private val listenBrainz get() = (application as ExampleApp).listenBrainz
+    private val tracker get() = (application as ExampleApp).tracker
     private val track = Track("Aurora", "Neon Coast", album = "Tides", duration = 70.seconds)
 
     // The library keeps tokens in memory only, so the app keeps this one. Use encrypted storage
@@ -61,18 +65,18 @@ class MainActivity : Activity() {
             addView(token)
             addView(button("Sign in") { signIn(token.text.toString()) })
             addView(button("Play") {
-                scrobbler.play(track)
-                scrobbler.playbackChanged(playing = true)
+                tracker.play(track)
+                tracker.playbackChanged(playing = true)
                 show("Playing, it counts after 35 seconds")
             })
             addView(button("Pause") {
-                scrobbler.playbackChanged(playing = false)
+                tracker.playbackChanged(playing = false)
                 show("Paused")
             })
             addView(button("Send now") {
                 scope.launch {
-                    val waiting = scrobbler.waiting.first()
-                    show("$waiting waiting: ${scrobbler.sendNow()}")
+                    val waiting = listenBrainz.waiting.first()
+                    show("$waiting waiting: ${listenBrainz.sendNow()}")
                 }
             })
             addView(status)
@@ -95,7 +99,7 @@ class MainActivity : Activity() {
 
     private fun signIn(token: String) {
         scope.launch {
-            val result = scrobbler.signIn(token)
+            val result = listenBrainz.signIn(token)
             if (result is SignInResult.Success) preferences.edit().putString("token", token).apply()
             show("Sign in: $result")
         }

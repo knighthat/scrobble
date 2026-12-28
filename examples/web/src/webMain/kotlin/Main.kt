@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble.example
 
 import kotlinx.browser.document
@@ -21,9 +23,11 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.knighthat.scrobble.ClientInfo
-import me.knighthat.scrobble.DefaultScrobbleStorage
+import me.knighthat.scrobble.ExperimentalScrobbleApi
+import me.knighthat.scrobble.ListenBrainz
+import me.knighthat.scrobble.ListenFailureReporter
+import me.knighthat.scrobble.PlayTracker
 import me.knighthat.scrobble.Track
-import me.knighthat.scrobble.listenbrainz.ListenBrainzScrobbler
 import org.w3c.dom.HTMLInputElement
 import kotlin.time.Duration.Companion.seconds
 
@@ -34,32 +38,36 @@ import kotlin.time.Duration.Companion.seconds
  */
 fun main() {
     val scope = MainScope()
+    val info = ClientInfo("ScrobbleExample", "1.0", "https://example.com")
+    val status = document.getElementById("status")!!
     // Keeps what couldn't be sent in the browser's localStorage
-    val scrobbler = ListenBrainzScrobbler(
-        ClientInfo("ScrobbleExample", "1.0", "https://example.com"),
-        DefaultScrobbleStorage(),
+    val listenBrainz = ListenBrainz(info) {
+        failures = ListenFailureReporter { result, _ -> status.textContent = "Couldn't send: $result" }
+    }
+    val tracker = PlayTracker(
+        onStarted = listenBrainz::nowPlaying,
+        onListened = listenBrainz::scrobble,
     )
     val track = Track("Aurora", "Neon Coast", album = "Tides", duration = 70.seconds)
-    val status = document.getElementById("status")!!
 
     fun on(id: String, action: suspend () -> Unit) =
         document.getElementById(id)!!.addEventListener("click", { scope.launch { action() } })
 
     on("sign-in") {
         val token = (document.getElementById("token") as HTMLInputElement).value
-        status.textContent = "Sign in: ${scrobbler.signIn(token)}"
+        status.textContent = "Sign in: ${listenBrainz.signIn(token)}"
     }
     on("play") {
-        scrobbler.play(track)
-        scrobbler.playbackChanged(playing = true)
+        tracker.play(track)
+        tracker.playbackChanged(playing = true)
         status.textContent = "Playing, it counts after 35 seconds"
     }
     on("pause") {
-        scrobbler.playbackChanged(playing = false)
+        tracker.playbackChanged(playing = false)
         status.textContent = "Paused"
     }
     on("send") {
-        val waiting = scrobbler.waiting.first()
-        status.textContent = "$waiting waiting: ${scrobbler.sendNow()}"
+        val waiting = listenBrainz.waiting.first()
+        status.textContent = "$waiting waiting: ${listenBrainz.sendNow()}"
     }
 }

@@ -1,14 +1,15 @@
 # Examples
 
 One small program for each kind of platform. They all do the same: sign in, play a made up song,
-and let the library count it and send it. They run against the library in the folder above, so
-they always match its code. An app of your own depends on `me.knighthat:scrobble` instead, see the main README.
+and let a `PlayTracker` count it and the service send it. They run against the library in the folder
+above, so they always match its code. An app of your own depends on `me.knighthat:scrobble` instead,
+see the main README.
 
 | Example | Platform | Shows |
 |---|---|---|
-| [`jvm`](jvm) | Desktop, server | Signing in to Last.fm in a browser, with a local callback page |
+| [`jvm`](jvm) | Desktop, server | Signing in to Last.fm in a browser, with a local callback page, and reading the history back |
 | [`android`](android) | Android | A screen, and where the app keeps the token |
-| [`web`](web) | Browser, as JavaScript and Wasm | A page with buttons |
+| [`web`](web) | Browser, as JavaScript and Wasm | A page with buttons, showing a failed send |
 | [`node`](node) | Node.js | Writing your own `ScrobbleStorage`, which Node.js needs |
 | [`native`](native) | Linux, Windows, macOS without a JVM | A console program |
 | [`apple`](apple) | iOS, macOS, tvOS, watchOS | What Swift sees of the library, and a SwiftUI screen |
@@ -48,11 +49,10 @@ uses `androidx.startup` to get the app's context.
 
 ## Not tried
 
-These were written against the library, and the `jvm`, `android`, `web` and `node` examples
-compile. Nothing was run with real accounts.
+The `jvm`, `web`, `node` and `native` (Linux) examples compile. Nothing was run with real accounts.
 
-- `native` and `apple` have never been compiled, the Kotlin/Native toolchain couldn't be downloaded
-  where they were written.
+- `android` and `apple` haven't been compiled against the current API, and neither has `native` for
+  Windows or macOS.
 - `apple` has no Xcode project. Make an app in Xcode, add `swift/ContentView.swift`, and build the
   framework with a run script phase that calls `:apple:embedAndSignAppleFrameworkForXcode`.
 - `web` has never been opened in a browser, and ListenBrainz has to allow requests from the page's

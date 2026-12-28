@@ -14,68 +14,81 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package me.knighthat.scrobble
 
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
 class PlayTrackerTest {
 
-    private val time = TestTimeSource()
-    private val tracker = PlayTracker(time)
+    private val started = mutableListOf<String>()
+    private val listened = mutableListOf<String>()
 
-    @Test
-    fun halfOfAShortSongCounts() = assertEquals(100.seconds, listenThreshold(200.seconds))
+    private val track = Track("Aurora", "Neon Coast", duration = 200.seconds)
+    private val next = Track("Tides", "Neon Coast", duration = 200.seconds)
 
-    @Test
-    fun fourMinutesCountForALongSongAndAnUnknownLength() {
-        assertEquals(4.minutes, listenThreshold(20.minutes))
-        assertEquals(4.minutes, listenThreshold(null))
+    private fun TestScope.tracker() = PlayTracker(
+        onStarted = { started += it.title },
+        onListened = { track, _ -> listened += track.title },
+        scope = backgroundScope,
+        timeSource = testScheduler.timeSource,
+    )
+
+    private fun TestScope.pass(seconds: Int) {
+        advanceTimeBy(seconds.seconds)
+        runCurrent()
     }
 
     @Test
-    fun aPlayCountsOnce() {
-        tracker.update(true, 1f)
-        time += 99.seconds
-        assertFalse(tracker.countIfDue(200.seconds))
-        time += 1.seconds
-        assertTrue(tracker.countIfDue(200.seconds))
-        assertFalse(tracker.countIfDue(200.seconds))
-        assertNull(tracker.timeLeft(200.seconds))
+    fun aPlayStartsOnceAndCountsAfterHalfTheSong() = runTest {
+        val tracker = tracker()
+        tracker.play(track)
+        tracker.playbackChanged(true)
+        pass(99)
+        assertEquals(emptyList<String>(), listened)
+
+        pass(2)
+        pass(10.minutes.inWholeSeconds.toInt())
+
+        assertEquals(listOf("Aurora"), started)
+        assertEquals(listOf("Aurora"), listened)
     }
 
     @Test
-    fun pausesAddNothing() {
-        tracker.update(true, 1f)
-        time += 60.seconds
-        tracker.update(false, 1f)
-        time += 10.minutes
-        assertNull(tracker.timeLeft(200.seconds))
-        tracker.update(true, 1f)
-        assertEquals(40.seconds, tracker.timeLeft(200.seconds))
+    fun aPauseAddsNothingAndSpeedAddsMore() = runTest {
+        val tracker = tracker()
+        tracker.play(track)
+        tracker.playbackChanged(true)
+        pass(40)
+        tracker.playbackChanged(false)
+        pass(500)
+        assertEquals(emptyList<String>(), listened)
+
+        tracker.playbackChanged(true, speed = 2f)
+        pass(31)
+
+        assertEquals(listOf("Aurora"), listened)
     }
 
     @Test
-    fun aFasterSpeedPlaysMoreOfTheSong() {
-        tracker.update(true, 2f)
-        assertEquals(50.seconds, tracker.timeLeft(200.seconds))
-        time += 50.seconds
-        assertTrue(tracker.countIfDue(200.seconds))
-    }
+    fun aSongSkippedEarlyDoesNotCount() = runTest {
+        val tracker = tracker()
+        tracker.play(track)
+        tracker.playbackChanged(true)
+        pass(30)
+        tracker.play(next)
+        pass(101)
 
-    @Test
-    fun aResetStartsOver() {
-        tracker.update(true, 1f)
-        time += 100.seconds
-        assertTrue(tracker.countIfDue(200.seconds))
-        tracker.reset()
-        assertFalse(tracker.isCounted)
-        assertFalse(tracker.countIfDue(200.seconds))
+        assertEquals(listOf("Aurora", "Tides"), started)
+        assertEquals(listOf("Tides"), listened)
     }
 }

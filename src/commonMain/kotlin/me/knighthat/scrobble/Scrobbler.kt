@@ -16,21 +16,21 @@
 
 package me.knighthat.scrobble
 
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.time.Instant
 
 /**
- * A service that is told what the user listens to.
+ * A service that keeps what the user listens to. Sign in, then hand it the song playing now and
+ * the listens: they are saved in the [ScrobbleStorage], and sent again when that fails. A
+ * [PlayTracker] says when to, from what the player does.
  *
- * Tell it what the player does with [play] and [playbackChanged], it sends the song playing now and
- * counts the listens on its own. A player that counts them itself calls [listening] and [submit]
- * instead, never both ways for the same play.
+ * Make one of each service: two sharing a storage could send a listen twice.
  */
 interface Scrobbler {
 
     /** Who is signed in, `null` while signed out. */
-    val user: Flow<String?>
+    val userName: Flow<String?>
 
     /** How many listens of the signed in account are waiting to be sent. */
     val waiting: Flow<Int>
@@ -39,41 +39,32 @@ interface Scrobbler {
     val sending: StateFlow<Boolean>
 
     /**
-     * Whether the service refused the token signed in with. Nothing is sent until the user signs in
-     * again or asks to send ([sendNow]), so a failure notification can tell which of the two to offer.
+     * Whether the service refused the token signed in with, so a failure notification can tell
+     * whether to offer signing in again or [sendNow].
      */
     val signInRejected: Flow<Boolean>
 
     /**
-     * Signs in with [token], which the app keeps: it is held in memory only, so call this on every
-     * start. It is a ListenBrainz user token or a Last.fm session key. Listens waiting for another
-     * account are dropped.
+     * Signs in with [token], a ListenBrainz user token or a Last.fm session key, which the app
+     * keeps: it is held in memory only, so call this on every start. Listens waiting for another
+     * account are dropped. When the service can't be asked, the account signed in last is assumed.
      *
-     * When the service can't be asked, the account signed in last is assumed.
+     * Only the functions here use it, the rest of a service's API takes the token given to it.
      */
     suspend fun signIn(token: String): SignInResult
 
     /** Signs out, the waiting listens are dropped. */
     suspend fun signOut()
 
-    /**
-     * A new play of [track] begins, playing or paused as the last [playbackChanged] said. Call it
-     * again when the same song starts over.
-     */
-    fun play(track: Track)
-
-    /** Playback started or stopped, or its speed changed. */
-    fun playbackChanged(playing: Boolean, speed: Float = 1f)
-
-    /** [track] started playing. Returns at once, it is sent on the service's own. */
-    fun listening(track: Track)
+    /** [track] started playing. Returns at once, and is never sent later. */
+    fun nowPlaying(track: Track)
 
     /**
      * [track] was played long enough to count as listened to, its playback began at [startedAt].
-     * Returns at once, it is sent on the service's own.
+     * Returns at once, it is saved and then sent.
      */
-    fun submit(track: Track, startedAt: Instant)
+    fun scrobble(track: Track, startedAt: Instant)
 
-    /** Sends the waiting listens now, for the user asking. */
+    /** Sends the waiting listens now, for the user asking, also those held back. */
     suspend fun sendNow(): FlushResult
 }

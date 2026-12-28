@@ -16,16 +16,17 @@
 
 package me.knighthat.scrobble.listenbrainz
 
+import me.knighthat.scrobble.Scrobbler
 import kotlin.time.Instant
 import me.knighthat.scrobble.ExperimentalScrobbleApi
 
 /**
  * ListenBrainz's API, grouped as its documentation groups it. A `token` that may be left out
  * only changes what can be seen. Sending
- * listens is better left to the scrobbler, which keeps what couldn't be sent.
+ * listens is better left to [Scrobbler.scrobble], which keeps what couldn't be sent.
  */
 @ExperimentalScrobbleApi
-interface ListenBrainz {
+interface ListenBrainz : Scrobbler {
 
     val users: Users
     val exports: Exports
@@ -43,7 +44,7 @@ interface ListenBrainz {
 
         /**
          * Sends [listens]: one unless [type] is [ListenBrainzListenType.Import], which takes up
-         * to 1000. Unlike the scrobbler, nothing is kept.
+         * to 1000. Unlike [Scrobbler.scrobble], nothing is kept.
          */
         suspend fun submitListens(
             token: String,

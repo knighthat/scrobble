@@ -14,20 +14,22 @@
  * limitations under the License.
  */
 
+@file:OptIn(me.knighthat.scrobble.ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble.live
 
+import me.knighthat.scrobble.ListenBrainz
+import me.knighthat.scrobble.listenbrainz.ListenBrainzAnswer
+import me.knighthat.scrobble.listenbrainz.ListenBrainzListenType
+import me.knighthat.scrobble.listenbrainz.ListenBrainzSubmission
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import me.knighthat.scrobble.FakeStorage
 import me.knighthat.scrobble.QueuedListen
 import me.knighthat.scrobble.SendResult
 import me.knighthat.scrobble.SignInResult
-import me.knighthat.scrobble.listenbrainz.Listen
-import me.knighthat.scrobble.listenbrainz.ListenBrainzClient
-import me.knighthat.scrobble.listenbrainz.ListenBrainzScrobbler
 import me.knighthat.scrobble.listenbrainz.ListenBrainzService
-import me.knighthat.scrobble.listenbrainz.ListenType
-import me.knighthat.scrobble.listenbrainz.SubmitResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.fail
@@ -39,17 +41,20 @@ import kotlin.time.Duration.Companion.seconds
 class ListenBrainzLiveTest {
 
     private val http = HttpClient()
-    private val client = ListenBrainzClient(http, LIVE_CLIENT_INFO)
+    private val listenBrainz = ListenBrainz(LIVE_CLIENT_INFO) { httpClient = http }
 
-    private fun scrobbler(scope: kotlinx.coroutines.CoroutineScope) =
-        ListenBrainzScrobbler(client, FakeStorage(), { _, _ -> }, scope, kotlin.time.TimeSource.Monotonic)
+    private fun queue(scope: CoroutineScope) = ListenBrainz(LIVE_CLIENT_INFO) {
+        httpClient = http
+        storage = FakeStorage()
+        this.scope = scope
+    }
 
     @Test
     fun aRealTokenSignsIn() = runBlocking<Unit> {
         val [token] = require("LISTENBRAINZ_TOKEN")
         val scope = newScope()
 
-        val result = scrobbler(scope).signIn(token)
+        val result = queue(scope).signIn(token)
 
         scope.close()
         if (result !is SignInResult.Success)
@@ -63,7 +68,7 @@ class ListenBrainzLiveTest {
         require("LISTENBRAINZ_TOKEN")
         val scope = newScope()
 
-        val result = scrobbler(scope).signIn("00000000-0000-0000-0000-000000000000")
+        val result = queue(scope).signIn("00000000-0000-0000-0000-000000000000")
 
         scope.close()
         assertEquals(SignInResult.Invalid, result)
@@ -73,13 +78,13 @@ class ListenBrainzLiveTest {
     fun theSongPlayingNowIsAccepted() = runBlocking<Unit> {
         val [token] = require("LISTENBRAINZ_TOKEN")
 
-        val result = client.submit(
+        val result = listenBrainz.users.submitListens(
             token,
-            ListenType.PLAYING_NOW,
-            listOf(Listen("Scrobble library", "Live test", duration = 200.seconds)),
+            ListenBrainzListenType.PlayingNow,
+            listOf(ListenBrainzSubmission("Scrobble library", "Live test", duration = 200.seconds)),
         )
 
-        assertEquals(SubmitResult.Accepted, result)
+        assertEquals(ListenBrainzAnswer.Success(200, Unit), result)
     }
 
     @Test
@@ -88,7 +93,7 @@ class ListenBrainzLiveTest {
         requireSubmitting()
         val user = env("LISTENBRAINZ_USER").orEmpty()
 
-        val result = ListenBrainzService(client).submit(
+        val result = ListenBrainzService(listenBrainz).submit(
             token,
             listOf(
                 QueuedListen(

@@ -16,6 +16,7 @@
 
 package me.knighthat.scrobble
 
+import me.knighthat.scrobble.RequestLimiter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpRequestData
@@ -41,11 +42,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import me.knighthat.scrobble.lastfm.LastFmAnswer
-import me.knighthat.scrobble.lastfm.LastFmImpl
-import me.knighthat.scrobble.lastfm.LastFmClient
 import me.knighthat.scrobble.listenbrainz.ListenBrainzAnswer
-import me.knighthat.scrobble.listenbrainz.ListenBrainzImpl
-import me.knighthat.scrobble.listenbrainz.ListenBrainzClient
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -61,10 +58,16 @@ class ApiTest {
         HttpClient(MockEngine { respond(answer, status) })
 
     private fun lastFm(answer: String) =
-        LastFmImpl(LastFmClient(http(answer), "key", "secret", info, Duration.ZERO))
+        LastFm("key", "secret", info) {
+            httpClient = http(answer)
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
     private fun listenBrainz(answer: String, status: HttpStatusCode = HttpStatusCode.OK) =
-        ListenBrainzImpl(ListenBrainzClient(http(answer, status), info, Duration.ZERO))
+        ListenBrainz(info) {
+            httpClient = http(answer, status)
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
     @Test
     fun theSongPlayingNowHasNoDate() = runTest {
@@ -134,9 +137,10 @@ class ApiTest {
 
     @Test
     fun scrobblesAreSentThroughTheApi() = runTest {
-        val api = LastFmImpl(
-            LastFmClient(recording("""{"scrobbles":{"@attr":{"accepted":1,"ignored":0},"scrobble":{}}}"""), "key", "secret", info, Duration.ZERO)
-        )
+        val api = LastFm("key", "secret", info) {
+            httpClient = recording("""{"scrobbles":{"@attr":{"accepted":1,"ignored":0},"scrobble":{}}}""")
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
         val answer = api.track.scrobble("sk", listOf(LastFmScrobble("Neon Coast", "Aurora", Instant.fromEpochSeconds(1_700_000_000))))
 
@@ -147,7 +151,10 @@ class ApiTest {
 
     @Test
     fun listensAndPlaylistsAreSentAsListenBrainzReadsThem() = runTest {
-        val api = ListenBrainzImpl(ListenBrainzClient(recording("""{"status":"ok","playlist_mbid":"id"}"""), info, Duration.ZERO))
+        val api = ListenBrainz(info) {
+            httpClient = recording("""{"status":"ok","playlist_mbid":"id"}""")
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
         val sent = api.users.submitListens(
             "token",
@@ -175,13 +182,16 @@ class ApiTest {
 
     @Test
     fun feedEventsAreReadByTheirKind() = runTest {
-        val api = ListenBrainzImpl(ListenBrainzClient(recording("""{"payload":{"count":3,"user_id":"coast","events":[
+        val api = ListenBrainz(info) {
+            httpClient = recording("""{"payload":{"count":3,"user_id":"coast","events":[
             {"event_type":"follow","user_name":"coast","created":1,"hidden":false,
              "metadata":{"user_name_0":"coast","user_name_1":"aurora","relationship_type":"follow","created":1}},
             {"event_type":"recording_pin","id":7,"user_name":"aurora","created":2,"hidden":false,
              "metadata":{"blurb_content":"on repeat","track_metadata":{"artist_name":"Neon Coast","track_name":"Aurora"}}},
             {"event_type":"something_new","id":8,"metadata":{"anything":1}}
-        ]}}"""), info, Duration.ZERO))
+        ]}}""")
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
         val answer = api.social.feed("token", "coast")
 
@@ -193,8 +203,11 @@ class ApiTest {
 
     @Test
     fun aPostedEventIsReadWithWhatWasPosted() = runTest {
-        val api = ListenBrainzImpl(ListenBrainzClient(recording("""{"id":3,"user_id":1,"event_type":"notification",
-            "created":5,"metadata":{"creator":"coast","message":"hello"}}"""), info, Duration.ZERO))
+        val api = ListenBrainz(info) {
+            httpClient = recording("""{"id":3,"user_id":1,"event_type":"notification",
+            "created":5,"metadata":{"creator":"coast","message":"hello"}}""")
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
         val answer = api.social.postNotification("token", "coast", "hello")
 
@@ -204,8 +217,14 @@ class ApiTest {
 
     @Test
     fun answersAreReadUnderTheNamesListenBrainzUses() = runTest {
-        val exports = ListenBrainzImpl(ListenBrainzClient(recording("""{"export_id":7,"status":"waiting"}"""), info, Duration.ZERO))
-        val radio = ListenBrainzImpl(ListenBrainzClient(recording("""{"payload":{"jspf":{"playlist":{"title":"Radio"}}}}"""), info, Duration.ZERO))
+        val exports = ListenBrainz(info) {
+            httpClient = recording("""{"export_id":7,"status":"waiting"}""")
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
+        val radio = ListenBrainz(info) {
+            httpClient = recording("""{"payload":{"jspf":{"playlist":{"title":"Radio"}}}}""")
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
         val export = exports.exports.createExport("token")
         val playlist = radio.explore.radioPlaylist("artist:(Neon Coast)", "easy", "token")
@@ -216,7 +235,10 @@ class ApiTest {
 
     @Test
     fun aCoverGridAlwaysSaysWhatTheServerWants() = runTest {
-        val api = ListenBrainzImpl(ListenBrainzClient(recording("<svg/>"), info, Duration.ZERO))
+        val api = ListenBrainz(info) {
+            httpClient = recording("<svg/>")
+            limiter = RequestLimiter(window = Duration.ZERO)
+        }
 
         api.art.coverGrid(ListenBrainzCoverGrid("black", 250, 2, listOf("id")))
 
@@ -225,11 +247,15 @@ class ApiTest {
     }
 
     @Test
-    fun eachServiceCanBeHadWithoutAScrobbler() = runTest {
+    fun eachServiceCanBeHadWithNothingElse() = runTest {
         val http = recording("{}")
 
-        LastFm("key", "secret", info, http).chart.getTopArtists()
-        ListenBrainz(info, http).explore.serviceStatus()
+        LastFm("key", "secret", info) {
+            httpClient = http
+        }.chart.getTopArtists()
+        ListenBrainz(info) {
+            httpClient = http
+        }.explore.serviceStatus()
 
         assertEquals(listOf("ws.audioscrobbler.com", "api.listenbrainz.org"), requests.map { it.url.host })
     }

@@ -17,8 +17,8 @@
 package me.knighthat.scrobble
 
 /**
- * The APIs of the services, beyond scrobbling. Names and types here may still change in any
- * release.
+ * The APIs of the services, and the queues of listens on them. Names and types here may still
+ * change in any release.
  */
 @RequiresOptIn("This API may still change in any release.")
 @Retention(AnnotationRetention.BINARY)

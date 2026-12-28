@@ -38,7 +38,7 @@ internal sealed interface SendResult {
     data object Unreachable : SendResult
 
     /** An answer came that isn't one of the above, like a server error. */
-    data object Refused : SendResult
+    data class Refused(val code: Int? = null) : SendResult
 }
 
 /** One listening history service, as [QueuedSender] sends to it. */

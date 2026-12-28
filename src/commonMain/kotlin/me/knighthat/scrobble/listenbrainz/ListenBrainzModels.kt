@@ -22,6 +22,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.knighthat.scrobble.ExperimentalScrobbleApi
 
 private val LOGGER = KtorSimpleLogger("ListenBrainz")
@@ -57,6 +58,17 @@ internal inline fun <reified T> ListenBrainzAnswer<ListenBrainzBody>.read(
 @OptIn(ExperimentalScrobbleApi::class)
 internal fun ListenBrainzAnswer<ListenBrainzBody>.done(): ListenBrainzAnswer<Unit> =
     convert { _, _ -> }
+
+/**
+ * For a submission. A page answering in the server's place, like a Wi-Fi sign in, says 200 too, so
+ * only an answer saying `ok` counts.
+ */
+@OptIn(ExperimentalScrobbleApi::class)
+internal fun ListenBrainzAnswer<ListenBrainzBody>.confirmed(): ListenBrainzAnswer<Unit> =
+    convert { _, body ->
+        val status = JSON.parseToJsonElement(body.text).jsonObject["status"]?.jsonPrimitive?.content
+        require(status == "ok") { "Not an answer of ListenBrainz" }
+    }
 
 @OptIn(ExperimentalScrobbleApi::class)
 internal fun ListenBrainzAnswer<ListenBrainzBody>.text(): ListenBrainzAnswer<String> =

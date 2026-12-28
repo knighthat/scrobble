@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(me.knighthat.scrobble.ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble
 
 import io.ktor.client.HttpClient
@@ -29,7 +31,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.runTest
-import me.knighthat.scrobble.listenbrainz.ListenBrainzClient
 import me.knighthat.scrobble.listenbrainz.ListenBrainzService
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -57,11 +58,10 @@ class QueuedSenderTest {
             sent += (request.body as? TextContent)?.text.orEmpty()
             respond(answer, status)
         }
-        ListenBrainzClient(
-            HttpClient(engine),
-            ClientInfo("Player", "1.0", "dev@example.com"),
-            minInterval = Duration.ZERO,
-        )
+        ListenBrainz(ClientInfo("Player", "1.0", "dev@example.com")) {
+            httpClient = HttpClient(engine)
+            limiter = RequestLimiter(window = Duration.ZERO, attempts = 1)
+        }
     }
     private val sender by lazy {
         QueuedSender(

@@ -14,15 +14,18 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalScrobbleApi::class)
+
 package me.knighthat.scrobble.example
 
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.knighthat.scrobble.ClientInfo
-import me.knighthat.scrobble.DefaultScrobbleStorage
+import me.knighthat.scrobble.ExperimentalScrobbleApi
+import me.knighthat.scrobble.ListenBrainz
+import me.knighthat.scrobble.PlayTracker
 import me.knighthat.scrobble.Track
-import me.knighthat.scrobble.listenbrainz.ListenBrainzScrobbler
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -32,28 +35,30 @@ import kotlin.time.Duration.Companion.seconds
 class ScrobbleDemo {
 
     private val scope = MainScope()
-    private val scrobbler = ListenBrainzScrobbler(
-        ClientInfo("ScrobbleExample", "1.0", "https://example.com"),
-        DefaultScrobbleStorage(),
+    private val info = ClientInfo("ScrobbleExample", "1.0", "https://example.com")
+    private val listenBrainz = ListenBrainz(info)
+    private val tracker = PlayTracker(
+        onStarted = listenBrainz::nowPlaying,
+        onListened = listenBrainz::scrobble,
     )
     private val track = Track("Aurora", "Neon Coast", album = "Tides", duration = 70.seconds)
 
     /** Call it on every start, the library keeps the token in memory only. */
     fun signIn(token: String, onResult: (String) -> Unit) {
-        scope.launch { onResult(scrobbler.signIn(token).toString()) }
+        scope.launch { onResult(listenBrainz.signIn(token).toString()) }
     }
 
     fun play() {
-        scrobbler.play(track)
-        scrobbler.playbackChanged(playing = true, speed = 1f)
+        tracker.play(track)
+        tracker.playbackChanged(playing = true, speed = 1f)
     }
 
-    fun pause() = scrobbler.playbackChanged(playing = false, speed = 1f)
+    fun pause() = tracker.playbackChanged(playing = false, speed = 1f)
 
     fun sendNow(onResult: (String) -> Unit) {
         scope.launch {
-            val waiting = scrobbler.waiting.first()
-            onResult("$waiting waiting: ${scrobbler.sendNow()}")
+            val waiting = listenBrainz.waiting.first()
+            onResult("$waiting waiting: ${listenBrainz.sendNow()}")
         }
     }
 }
