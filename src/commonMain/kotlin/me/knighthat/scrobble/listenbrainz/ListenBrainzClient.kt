@@ -42,7 +42,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -54,6 +53,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import me.knighthat.scrobble.ClientInfo
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import me.knighthat.scrobble.identify
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
@@ -108,35 +108,6 @@ internal sealed interface SubmitResult {
     data class Refused(val status: Int) : SubmitResult
 }
 
-/** What ListenBrainz answered to a request whose answer isn't read into a type. */
-internal sealed interface ListenBrainzAnswer {
-
-    /** @property body what came, JSON for most, else like XSPF, SVG or ZIP */
-    class Success(val status: Int, val body: ByteArray) : ListenBrainzAnswer {
-
-        val text: String get() = body.decodeToString()
-
-        /** `null` when the body isn't JSON */
-        fun json(): JsonElement? = runCatching { Json.parseToJsonElement(text) }.getOrNull()
-    }
-
-    /** An answer came that isn't a success. @property error what it says is wrong */
-    data class Refused(val status: Int, val error: String? = null) : ListenBrainzAnswer
-
-    /** Too many requests, none should be made for [retryAfter]. */
-    data class RateLimited(val retryAfter: Duration) : ListenBrainzAnswer
-
-    /** No answer came. */
-    data object Unreachable : ListenBrainzAnswer
-}
-
-/** A song to find the MusicBrainz IDs of. */
-internal data class ListenBrainzLookup(
-    val artist: String,
-    val recording: String,
-    val release: String? = null,
-)
-
 /**
  * ListenBrainz's API. A `token` that may be left out only changes what can be seen. Requests go one at a time, at least
  * [minInterval] apart, and none are made while the server asked to be left alone.
@@ -144,6 +115,7 @@ internal data class ListenBrainzLookup(
  * @param client sends the requests, the client doesn't retry them
  * @param clientInfo the app, named in every request
  */
+@OptIn(ExperimentalScrobbleApi::class)
 internal class ListenBrainzClient(
     private val client: HttpClient,
     internal val clientInfo: ClientInfo,
@@ -236,8 +208,30 @@ internal class ListenBrainzClient(
     }
 
     // region Users and listens
+    /** [submit] for the API, answering like the other methods. */
+    suspend fun submitListens(
+        token: String,
+        type: ListenType,
+        listens: List<Listen>,
+    ): ListenBrainzAnswer<ListenBrainzBody> {
+        require(listens.size == 1 || type == ListenType.IMPORT && listens.size in 1..MAX_LISTENS) {
+            "${listens.size} listens can't be sent as $type"
+        }
+        return ask(
+            HttpMethod.Post,
+            "submit-listens",
+            token,
+            body = buildJsonObject {
+                put("listen_type", type.value)
+                putJsonArray("payload") { listens.forEach { add(it.toJson(type, clientInfo)) } }
+            },
+        )
+    }
+    /** Whose [token] is, for the API. */
+    suspend fun tokenInfo(token: String): ListenBrainzAnswer<ListenBrainzBody> =
+        ask(HttpMethod.Get, "validate-token", token)
 
-    suspend fun searchUsers(term: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun searchUsers(term: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "search/users/", token, query = listOf("search_term" to term))
 
     suspend fun listens(
@@ -246,7 +240,7 @@ internal class ListenBrainzClient(
         minTs: Instant? = null,
         count: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/listens",
@@ -254,23 +248,23 @@ internal class ListenBrainzClient(
             query = listOf("max_ts" to maxTs, "min_ts" to minTs, "count" to count),
         )
 
-    suspend fun listenCount(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun listenCount(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/listen-count", token)
 
-    suspend fun playingNow(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun playingNow(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/playing-now", token)
 
-    suspend fun clearPlayingNow(token: String, client: String? = null): ListenBrainzAnswer =
+    suspend fun clearPlayingNow(token: String, client: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "playing-now/delete", token, body = json("client" to client))
 
-    suspend fun similarUsers(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun similarUsers(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/similar-users", token)
 
     suspend fun similarity(
         user: String,
         other: String,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/similar-to/${segment(other)}", token)
 
     /** It happens later, usually after the hour. */
@@ -278,7 +272,7 @@ internal class ListenBrainzClient(
         token: String,
         listenedAt: Instant,
         recordingMsid: String,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "delete-listen",
@@ -289,7 +283,7 @@ internal class ListenBrainzClient(
     suspend fun userPlaylistRecommendations(
         user: String,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/playlists/recommendations", token)
 
     /**
@@ -305,7 +299,7 @@ internal class ListenBrainzClient(
         includeGlobal: Boolean? = null,
         type: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/playlists/search",
@@ -317,7 +311,7 @@ internal class ListenBrainzClient(
         user: String,
         collaborator: Boolean? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/playlists/tags",
@@ -325,7 +319,7 @@ internal class ListenBrainzClient(
             query = listOf("collaborator" to collaborator),
         )
 
-    suspend fun userServices(user: String, token: String): ListenBrainzAnswer =
+    suspend fun userServices(user: String, token: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/services", token)
 
     /** @param operator "AND" or "OR", needed with more than one tag */
@@ -336,7 +330,7 @@ internal class ListenBrainzClient(
         popEnd: Int? = null,
         count: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "lb-radio/tags",
@@ -353,7 +347,7 @@ internal class ListenBrainzClient(
         popBegin: Int,
         popEnd: Int,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "lb-radio/artist/${segment(artistMbid)}",
@@ -361,10 +355,10 @@ internal class ListenBrainzClient(
             query = listOf("mode" to mode, "max_similar_artists" to maxSimilarArtists, "max_recordings_per_artist" to maxRecordingsPerArtist, "pop_begin" to popBegin, "pop_end" to popEnd),
         )
 
-    suspend fun latestImport(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun latestImport(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "latest-import", token, query = listOf("user_name" to user))
 
-    suspend fun setLatestImport(token: String, newest: Instant): ListenBrainzAnswer =
+    suspend fun setLatestImport(token: String, newest: Instant): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "latest-import", token, body = json("ts" to newest))
 
     // endregion
@@ -375,7 +369,7 @@ internal class ListenBrainzClient(
         token: String,
         startTime: Instant? = null,
         endTime: Instant? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "export/",
@@ -383,17 +377,17 @@ internal class ListenBrainzClient(
             body = json("start_time" to startTime, "end_time" to endTime),
         )
 
-    suspend fun exports(token: String): ListenBrainzAnswer =
+    suspend fun exports(token: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "export/list", token)
 
-    suspend fun export(token: String, exportId: Long): ListenBrainzAnswer =
+    suspend fun export(token: String, exportId: Long): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "export/${segment(exportId)}", token)
 
     /** A ZIP archive. */
-    suspend fun downloadExport(token: String, exportId: Long): ListenBrainzAnswer =
+    suspend fun downloadExport(token: String, exportId: Long): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "export/${segment(exportId)}/download", token)
 
-    suspend fun deleteExport(token: String, exportId: Long): ListenBrainzAnswer =
+    suspend fun deleteExport(token: String, exportId: Long): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "export/${segment(exportId)}/delete", token)
 
     // endregion
@@ -406,7 +400,7 @@ internal class ListenBrainzClient(
         name: String? = null,
         description: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "/player/",
@@ -414,15 +408,15 @@ internal class ListenBrainzClient(
             query = listOf("recording_mbids" to recordingMbids, "name" to name, "desc" to description),
         )
 
-    suspend fun releasePlaylist(releaseMbid: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun releasePlaylist(releaseMbid: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "/player/release/${segment(releaseMbid)}/", token)
 
     /** The website's player, a page rather than data. */
-    suspend fun playerPage(token: String? = null): ListenBrainzAnswer =
+    suspend fun playerPage(token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "/player/", token, isPage = true)
 
     /** A page under [playerPage]. */
-    suspend fun playerSubPage(path: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun playerSubPage(path: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "/player/${segment(path)}/", token, isPage = true)
 
     // endregion
@@ -436,7 +430,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         tags: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/playlists",
@@ -450,7 +444,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         tags: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/playlists/createdfor",
@@ -464,7 +458,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         tags: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/playlists/collaborator",
@@ -472,7 +466,7 @@ internal class ListenBrainzClient(
             query = listOf("count" to count, "offset" to offset, "tag" to tags),
         )
 
-    suspend fun createPlaylist(token: String, jspf: JsonObject): ListenBrainzAnswer =
+    suspend fun createPlaylist(token: String, jspf: JsonObject): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "playlist/create", token, body = jspf)
 
     /** @param query 3 characters at least */
@@ -481,7 +475,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "playlist/search",
@@ -494,14 +488,14 @@ internal class ListenBrainzClient(
         token: String,
         playlistMbid: String,
         jspf: JsonObject,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "playlist/edit/${segment(playlistMbid)}", token, body = jspf)
 
     suspend fun playlist(
         playlistMbid: String,
         fetchMetadata: Boolean? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "playlist/${segment(playlistMbid)}",
@@ -513,7 +507,7 @@ internal class ListenBrainzClient(
         playlistMbid: String,
         fetchMetadata: Boolean? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "playlist/${segment(playlistMbid)}/xspf",
@@ -525,7 +519,7 @@ internal class ListenBrainzClient(
         token: String,
         playlistMbid: String,
         jspf: JsonObject,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "playlist/${segment(playlistMbid)}/item/add",
@@ -538,7 +532,7 @@ internal class ListenBrainzClient(
         playlistMbid: String,
         offset: Int,
         jspf: JsonObject,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "playlist/${segment(playlistMbid)}/item/add/${segment(offset)}",
@@ -553,7 +547,7 @@ internal class ListenBrainzClient(
         from: Int,
         to: Int,
         count: Int,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "playlist/${segment(playlistMbid)}/item/move",
@@ -566,7 +560,7 @@ internal class ListenBrainzClient(
         playlistMbid: String,
         index: Int,
         count: Int,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "playlist/${segment(playlistMbid)}/item/delete",
@@ -574,17 +568,17 @@ internal class ListenBrainzClient(
             body = json("index" to index, "count" to count),
         )
 
-    suspend fun deletePlaylist(token: String, playlistMbid: String): ListenBrainzAnswer =
+    suspend fun deletePlaylist(token: String, playlistMbid: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "playlist/${segment(playlistMbid)}/delete", token)
 
-    suspend fun copyPlaylist(token: String, playlistMbid: String): ListenBrainzAnswer =
+    suspend fun copyPlaylist(token: String, playlistMbid: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "playlist/${segment(playlistMbid)}/copy", token)
 
     suspend fun addPlaylistTags(
         token: String,
         playlistMbid: String,
         tags: List<String>,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "playlist/${segment(playlistMbid)}/tags",
@@ -596,7 +590,7 @@ internal class ListenBrainzClient(
         token: String,
         playlistMbid: String,
         tag: String,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Delete,
             "playlist/${segment(playlistMbid)}/tags/${segment(tag)}",
@@ -609,7 +603,7 @@ internal class ListenBrainzClient(
         playlistMbid: String,
         service: String,
         isPublic: Boolean? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "playlist/${segment(playlistMbid)}/export/${segment(service)}",
@@ -617,19 +611,19 @@ internal class ListenBrainzClient(
             query = listOf("is_public" to isPublic),
         )
 
-    suspend fun servicePlaylists(token: String, service: String): ListenBrainzAnswer =
+    suspend fun servicePlaylists(token: String, service: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "playlist/import/${segment(service)}", token)
 
-    suspend fun musicBrainzCollections(token: String): ListenBrainzAnswer =
+    suspend fun musicBrainzCollections(token: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "playlist/import/musicbrainz/collections", token)
 
-    suspend fun spotifyTracks(token: String, playlistId: String): ListenBrainzAnswer =
+    suspend fun spotifyTracks(token: String, playlistId: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "playlist/spotify/${segment(playlistId)}/tracks", token)
 
-    suspend fun appleMusicTracks(token: String, playlistId: String): ListenBrainzAnswer =
+    suspend fun appleMusicTracks(token: String, playlistId: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "playlist/apple_music/${segment(playlistId)}/tracks", token)
 
-    suspend fun soundCloudTracks(token: String, playlistId: String): ListenBrainzAnswer =
+    suspend fun soundCloudTracks(token: String, playlistId: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "playlist/soundcloud/${segment(playlistId)}/tracks", token)
 
     suspend fun exportJspf(
@@ -637,7 +631,7 @@ internal class ListenBrainzClient(
         service: String,
         jspf: JsonObject,
         isPublic: Boolean? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "playlist/export-jspf/${segment(service)}",
@@ -656,7 +650,7 @@ internal class ListenBrainzClient(
         score: Int,
         recordingMbid: String? = null,
         recordingMsid: String? = null,
-    ): ListenBrainzAnswer {
+    ): ListenBrainzAnswer<ListenBrainzBody> {
         requireRecording(recordingMbid, recordingMsid)
         return ask(
             HttpMethod.Post,
@@ -673,7 +667,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         metadata: Boolean? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "feedback/user/${segment(user)}/get-feedback",
@@ -687,7 +681,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "feedback/recording/${segment(recordingMbid)}/get-feedback-mbid",
@@ -701,7 +695,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "feedback/recording/${segment(recordingMsid)}/get-feedback",
@@ -715,7 +709,7 @@ internal class ListenBrainzClient(
         recordingMbids: List<String>? = null,
         recordingMsids: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "feedback/user/${segment(user)}/get-feedback-for-recordings",
@@ -728,7 +722,7 @@ internal class ListenBrainzClient(
         recordingMbids: List<String>? = null,
         recordingMsids: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "feedback/user/${segment(user)}/get-feedback-for-recordings",
@@ -741,7 +735,7 @@ internal class ListenBrainzClient(
         token: String,
         service: String,
         userName: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "feedback/import",
@@ -755,7 +749,7 @@ internal class ListenBrainzClient(
         recordingMsid: String? = null,
         blurb: String? = null,
         pinnedUntil: Instant? = null,
-    ): ListenBrainzAnswer {
+    ): ListenBrainzAnswer<ListenBrainzBody> {
         requireRecording(recordingMbid, recordingMsid)
         return ask(
             HttpMethod.Post,
@@ -765,13 +759,13 @@ internal class ListenBrainzClient(
         )
     }
 
-    suspend fun unpin(token: String): ListenBrainzAnswer =
+    suspend fun unpin(token: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "pin/unpin", token)
 
-    suspend fun deletePin(token: String, rowId: Long): ListenBrainzAnswer =
+    suspend fun deletePin(token: String, rowId: Long): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "pin/delete/${segment(rowId)}", token)
 
-    suspend fun pinById(rowId: Long, token: String? = null): ListenBrainzAnswer =
+    suspend fun pinById(rowId: Long, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "pin/${segment(rowId)}", token)
 
     suspend fun userPins(
@@ -779,7 +773,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "${segment(user)}/pins",
@@ -792,7 +786,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "${segment(user)}/pins/following",
@@ -800,10 +794,10 @@ internal class ListenBrainzClient(
             query = listOf("count" to count, "offset" to offset),
         )
 
-    suspend fun currentPin(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun currentPin(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "${segment(user)}/pins/current", token)
 
-    suspend fun updatePin(token: String, rowId: Long, blurb: String): ListenBrainzAnswer =
+    suspend fun updatePin(token: String, rowId: Long, blurb: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "pin/update/${segment(rowId)}",
@@ -821,7 +815,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/artists",
@@ -835,7 +829,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/releases",
@@ -849,7 +843,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/release-groups",
@@ -863,7 +857,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/recordings",
@@ -875,7 +869,7 @@ internal class ListenBrainzClient(
         user: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/listening-activity",
@@ -887,7 +881,7 @@ internal class ListenBrainzClient(
         user: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/artist-activity",
@@ -899,7 +893,7 @@ internal class ListenBrainzClient(
         user: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/era-activity",
@@ -911,7 +905,7 @@ internal class ListenBrainzClient(
         user: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/genre-activity",
@@ -923,7 +917,7 @@ internal class ListenBrainzClient(
         user: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/artist-evolution-activity",
@@ -935,7 +929,7 @@ internal class ListenBrainzClient(
         user: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/daily-activity",
@@ -947,7 +941,7 @@ internal class ListenBrainzClient(
         user: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/artist-map",
@@ -959,7 +953,7 @@ internal class ListenBrainzClient(
         artistMbid: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/artist/${segment(artistMbid)}/listeners",
@@ -971,7 +965,7 @@ internal class ListenBrainzClient(
         releaseGroupMbid: String,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/release-group/${segment(releaseGroupMbid)}/listeners",
@@ -984,7 +978,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/artists",
@@ -997,7 +991,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/releases",
@@ -1010,7 +1004,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/release-groups",
@@ -1023,7 +1017,7 @@ internal class ListenBrainzClient(
         offset: Int? = null,
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/recordings",
@@ -1034,7 +1028,7 @@ internal class ListenBrainzClient(
     suspend fun listeningActivity(
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/listening-activity",
@@ -1042,7 +1036,7 @@ internal class ListenBrainzClient(
             query = listOf("range" to range),
         )
 
-    suspend fun artistActivity(range: String? = null, token: String? = null): ListenBrainzAnswer =
+    suspend fun artistActivity(range: String? = null, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/artist-activity",
@@ -1050,7 +1044,7 @@ internal class ListenBrainzClient(
             query = listOf("range" to range),
         )
 
-    suspend fun eraActivity(range: String? = null, token: String? = null): ListenBrainzAnswer =
+    suspend fun eraActivity(range: String? = null, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/era-activity",
@@ -1061,7 +1055,7 @@ internal class ListenBrainzClient(
     suspend fun artistEvolution(
         range: String? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/artist-evolution-activity",
@@ -1069,7 +1063,7 @@ internal class ListenBrainzClient(
             query = listOf("range" to range),
         )
 
-    suspend fun artistMap(range: String? = null, token: String? = null): ListenBrainzAnswer =
+    suspend fun artistMap(range: String? = null, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/sitewide/artist-map",
@@ -1081,21 +1075,21 @@ internal class ListenBrainzClient(
         user: String,
         year: Int,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/year-in-music/${segment(year)}",
             token,
         )
 
-    suspend fun yearInMusic(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun yearInMusic(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "stats/user/${segment(user)}/year-in-music", token)
 
     suspend fun legacyYearInMusic(
         user: String,
         year: Int,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "stats/user/${segment(user)}/year-in-music/legacy/${segment(year)}",
@@ -1109,7 +1103,7 @@ internal class ListenBrainzClient(
     suspend fun topRecordingsOfArtist(
         artistMbid: String,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "popularity/top-recordings-for-artist/${segment(artistMbid)}",
@@ -1119,7 +1113,7 @@ internal class ListenBrainzClient(
     suspend fun topReleaseGroupsOfArtist(
         artistMbid: String,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "popularity/top-release-groups-for-artist/${segment(artistMbid)}",
@@ -1129,7 +1123,7 @@ internal class ListenBrainzClient(
     suspend fun recordingPopularity(
         recordingMbids: List<String>,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "popularity/recording",
@@ -1140,7 +1134,7 @@ internal class ListenBrainzClient(
     suspend fun artistPopularity(
         artistMbids: List<String>,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "popularity/artist",
@@ -1151,7 +1145,7 @@ internal class ListenBrainzClient(
     suspend fun releasePopularity(
         releaseMbids: List<String>,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "popularity/release",
@@ -1162,7 +1156,7 @@ internal class ListenBrainzClient(
     suspend fun releaseGroupPopularity(
         releaseGroupMbids: List<String>,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "popularity/release-group",
@@ -1175,7 +1169,7 @@ internal class ListenBrainzClient(
         recordingMbids: List<String>,
         inc: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "metadata/recording/",
@@ -1188,7 +1182,7 @@ internal class ListenBrainzClient(
         recordingMbids: List<String>,
         inc: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "metadata/recording/",
@@ -1200,7 +1194,7 @@ internal class ListenBrainzClient(
         releaseGroupMbids: List<String>,
         inc: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "metadata/release_group/",
@@ -1215,7 +1209,7 @@ internal class ListenBrainzClient(
         release: String? = null,
         metadata: Boolean? = null,
         inc: List<String>? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "metadata/lookup/",
@@ -1226,7 +1220,7 @@ internal class ListenBrainzClient(
     suspend fun lookupMany(
         token: String,
         recordings: List<ListenBrainzLookup>,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "metadata/lookup/",
@@ -1238,7 +1232,7 @@ internal class ListenBrainzClient(
         token: String,
         recordingMsid: String,
         recordingMbid: String,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "metadata/submit_manual_mapping/",
@@ -1246,7 +1240,7 @@ internal class ListenBrainzClient(
             body = json("recording_msid" to recordingMsid, "recording_mbid" to recordingMbid),
         )
 
-    suspend fun manualMapping(token: String, recordingMsid: String): ListenBrainzAnswer =
+    suspend fun manualMapping(token: String, recordingMsid: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "metadata/get_manual_mapping/",
@@ -1258,7 +1252,7 @@ internal class ListenBrainzClient(
         artistMbids: List<String>,
         inc: List<String>? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "metadata/artist/",
@@ -1275,7 +1269,7 @@ internal class ListenBrainzClient(
         user: String,
         recordingMbid: String? = null,
         recordingMsid: String? = null,
-    ): ListenBrainzAnswer {
+    ): ListenBrainzAnswer<ListenBrainzBody> {
         requireRecording(recordingMbid, recordingMsid)
         return ask(
             HttpMethod.Post,
@@ -1290,7 +1284,7 @@ internal class ListenBrainzClient(
         token: String,
         user: String,
         message: String,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "user/${segment(user)}/timeline-event/create/notification",
@@ -1308,7 +1302,7 @@ internal class ListenBrainzClient(
         text: String,
         language: String,
         rating: Int? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "user/${segment(user)}/timeline-event/create/review",
@@ -1322,7 +1316,7 @@ internal class ListenBrainzClient(
         maxTs: Instant? = null,
         minTs: Instant? = null,
         count: Int? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/feed/events",
@@ -1330,7 +1324,7 @@ internal class ListenBrainzClient(
             query = listOf("max_ts" to maxTs, "min_ts" to minTs, "count" to count),
         )
 
-    suspend fun feedEvent(token: String, user: String, eventId: Long): ListenBrainzAnswer =
+    suspend fun feedEvent(token: String, user: String, eventId: Long): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/feed/events/${segment(eventId)}", token)
 
     suspend fun followingListens(
@@ -1339,7 +1333,7 @@ internal class ListenBrainzClient(
         maxTs: Instant? = null,
         minTs: Instant? = null,
         count: Int? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/feed/events/listens/following",
@@ -1353,7 +1347,7 @@ internal class ListenBrainzClient(
         maxTs: Instant? = null,
         minTs: Instant? = null,
         count: Int? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/feed/events/listens/similar",
@@ -1366,7 +1360,7 @@ internal class ListenBrainzClient(
         user: String,
         eventType: String,
         eventId: Long,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "user/${segment(user)}/feed/events/delete",
@@ -1379,7 +1373,7 @@ internal class ListenBrainzClient(
         user: String,
         eventType: String,
         eventId: Long,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "user/${segment(user)}/feed/events/hide",
@@ -1392,7 +1386,7 @@ internal class ListenBrainzClient(
         user: String,
         eventType: String,
         eventId: Long,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "user/${segment(user)}/feed/events/unhide",
@@ -1407,7 +1401,7 @@ internal class ListenBrainzClient(
         recordingMbid: String? = null,
         recordingMsid: String? = null,
         blurb: String? = null,
-    ): ListenBrainzAnswer {
+    ): ListenBrainzAnswer<ListenBrainzBody> {
         requireRecording(recordingMbid, recordingMsid)
         return ask(
             HttpMethod.Post,
@@ -1423,7 +1417,7 @@ internal class ListenBrainzClient(
         eventType: String,
         eventId: Long,
         blurb: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "user/${segment(user)}/timeline-event/create/thanks",
@@ -1431,16 +1425,16 @@ internal class ListenBrainzClient(
             body = json("metadata" to json("original_event_type" to eventType, "original_event_id" to eventId, "blurb_content" to blurb)),
         )
 
-    suspend fun followers(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun followers(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/followers", token)
 
-    suspend fun following(user: String, token: String? = null): ListenBrainzAnswer =
+    suspend fun following(user: String, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "user/${segment(user)}/following", token)
 
-    suspend fun follow(token: String, user: String): ListenBrainzAnswer =
+    suspend fun follow(token: String, user: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "user/${segment(user)}/follow", token)
 
-    suspend fun unfollow(token: String, user: String): ListenBrainzAnswer =
+    suspend fun unfollow(token: String, user: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "user/${segment(user)}/unfollow", token)
 
     // endregion
@@ -1452,7 +1446,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "cf/recommendation/user/${segment(user)}/recording",
@@ -1464,7 +1458,7 @@ internal class ListenBrainzClient(
         token: String,
         recordingMbid: String,
         rating: String,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "recommendation/feedback/submit",
@@ -1475,7 +1469,7 @@ internal class ListenBrainzClient(
     suspend fun deleteRecommendationFeedback(
         token: String,
         recordingMbid: String,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "recommendation/feedback/delete",
@@ -1489,7 +1483,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "recommendation/feedback/user/${segment(user)}",
@@ -1501,7 +1495,7 @@ internal class ListenBrainzClient(
         user: String,
         recordingMbids: List<String>,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "recommendation/feedback/user/${segment(user)}/recordings",
@@ -1514,7 +1508,7 @@ internal class ListenBrainzClient(
     // region Art
 
     /** An SVG. */
-    suspend fun coverGrid(grid: JsonObject, token: String? = null): ListenBrainzAnswer =
+    suspend fun coverGrid(grid: JsonObject, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "art/grid/", token, body = grid)
 
     suspend fun statsCoverGrid(
@@ -1526,7 +1520,7 @@ internal class ListenBrainzClient(
         caption: Boolean? = null,
         skipMissing: Boolean? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "art/grid-stats/${segment(user)}/${segment(timeRange)}/${segment(dimension)}/${segment(layout)}/${segment(imageSize)}",
@@ -1542,7 +1536,7 @@ internal class ListenBrainzClient(
         caption: Boolean? = null,
         skipMissing: Boolean? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "art/artist-grid/${segment(artistMbid)}/${segment(dimension)}/${segment(layout)}/${segment(imageSize)}",
@@ -1556,7 +1550,7 @@ internal class ListenBrainzClient(
         timeRange: String,
         imageSize: Int,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "art/${segment(customName)}/${segment(user)}/${segment(timeRange)}/${segment(imageSize)}",
@@ -1577,7 +1571,7 @@ internal class ListenBrainzClient(
         showCaption: Boolean? = null,
         anonymous: Boolean? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "art/year-in-music/${segment(year)}/${segment(user)}",
@@ -1590,7 +1584,7 @@ internal class ListenBrainzClient(
         dimension: Int,
         layout: Int,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "art/playlist/${segment(playlistMbid)}/${segment(dimension)}/${segment(layout)}",
@@ -1600,7 +1594,7 @@ internal class ListenBrainzClient(
     suspend fun playlistOpenGraphImage(
         playlistMbid: String,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "art/playlist/${segment(playlistMbid)}/opengraph/", token)
 
     // endregion
@@ -1608,15 +1602,15 @@ internal class ListenBrainzClient(
     // region Settings
 
     /** `null` takes it off. */
-    suspend fun setFlair(token: String, flair: JsonObject?): ListenBrainzAnswer =
+    suspend fun setFlair(token: String, flair: String?): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "settings/flair",
             token,
-            body = buildJsonObject { put("flair", flair ?: JsonNull) },
+            body = buildJsonObject { put("flair", JsonPrimitive(flair)) },
         )
 
-    suspend fun setTimezone(token: String, zoneName: String): ListenBrainzAnswer =
+    suspend fun setTimezone(token: String, zoneName: String): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "settings/timezone",
@@ -1624,7 +1618,7 @@ internal class ListenBrainzClient(
             body = json("zonename" to zoneName),
         )
 
-    suspend fun setTroiPreferences(token: String, exportToSpotify: Boolean): ListenBrainzAnswer =
+    suspend fun setTroiPreferences(token: String, exportToSpotify: Boolean): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Post,
             "settings/troi",
@@ -1632,7 +1626,7 @@ internal class ListenBrainzClient(
             body = json("export_to_spotify" to exportToSpotify),
         )
 
-    suspend fun setPlayerPreferences(token: String, preferences: JsonObject): ListenBrainzAnswer =
+    suspend fun setPlayerPreferences(token: String, preferences: JsonObject): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Post, "settings/brainzplayer", token, body = preferences)
 
     // endregion
@@ -1646,7 +1640,7 @@ internal class ListenBrainzClient(
         future: Boolean? = null,
         days: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "user/${segment(user)}/fresh_releases",
@@ -1662,7 +1656,7 @@ internal class ListenBrainzClient(
         future: Boolean? = null,
         days: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "explore/fresh-releases/",
@@ -1675,7 +1669,7 @@ internal class ListenBrainzClient(
         color: String,
         count: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "explore/color/${segment(color)}",
@@ -1687,7 +1681,7 @@ internal class ListenBrainzClient(
         prompt: String,
         mode: String,
         token: String,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "explore/lb-radio",
@@ -1699,7 +1693,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "donors/recent",
@@ -1711,7 +1705,7 @@ internal class ListenBrainzClient(
         count: Int? = null,
         offset: Int? = null,
         token: String? = null,
-    ): ListenBrainzAnswer =
+    ): ListenBrainzAnswer<ListenBrainzBody> =
         ask(
             HttpMethod.Get,
             "donors/biggest",
@@ -1719,16 +1713,16 @@ internal class ListenBrainzClient(
             query = listOf("count" to count, "offset" to offset),
         )
 
-    suspend fun donorFlairs(token: String? = null): ListenBrainzAnswer =
+    suspend fun donorFlairs(token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "donors/all-flairs", token)
 
-    suspend fun dumpInfo(id: Int? = null, token: String? = null): ListenBrainzAnswer =
+    suspend fun dumpInfo(id: Int? = null, token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "status/get-dump-info", token, query = listOf("id" to id))
 
-    suspend fun serviceStatus(token: String? = null): ListenBrainzAnswer =
+    suspend fun serviceStatus(token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "status/service-status", token)
 
-    suspend fun playlistStatus(token: String? = null): ListenBrainzAnswer =
+    suspend fun playlistStatus(token: String? = null): ListenBrainzAnswer<ListenBrainzBody> =
         ask(HttpMethod.Get, "status/playlist-status", token)
 
     // endregion
@@ -1775,7 +1769,7 @@ internal class ListenBrainzClient(
         query: List<Pair<String, Any?>> = emptyList(),
         body: JsonObject? = null,
         isPage: Boolean = false,
-    ): ListenBrainzAnswer {
+    ): ListenBrainzAnswer<ListenBrainzBody> {
         if (token != null && !token.isToken())
             return ListenBrainzAnswer.Refused(HttpStatusCode.Unauthorized.value)
 
@@ -1810,7 +1804,10 @@ internal class ListenBrainzClient(
                         ListenBrainzAnswer.Refused(response.status.value)
 
                     else ->
-                        ListenBrainzAnswer.Success(response.status.value, response.bodyAsBytes())
+                        ListenBrainzAnswer.Success(
+                            response.status.value,
+                            ListenBrainzBody(response.bodyAsBytes()),
+                        )
                 }
             }
         } catch (e: CancellationException) {

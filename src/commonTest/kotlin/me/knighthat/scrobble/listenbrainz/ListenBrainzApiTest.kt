@@ -11,6 +11,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import me.knighthat.scrobble.ClientInfo
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -18,6 +19,7 @@ import kotlin.test.assertNull
 import kotlin.time.Duration
 import kotlin.time.Instant
 
+@OptIn(ExperimentalScrobbleApi::class)
 class ListenBrainzApiTest {
 
     private val requests = mutableListOf<HttpRequestData>()
@@ -186,7 +188,7 @@ class ListenBrainzApiTest {
         )
 
         for ([endpoint, call] in calls) {
-            assertIs<ListenBrainzAnswer.Success>(call(), endpoint)
+            assertIs<ListenBrainzAnswer.Success<*>>(call(), endpoint)
             val request = requests.last()
             assertEquals(endpoint, "${request.method.value} ${request.url.encodedPath}")
         }

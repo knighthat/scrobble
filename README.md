@@ -169,6 +169,39 @@ single { ListenBrainzScrobbler(get(), get()) } bind Scrobbler::class
 single { LastFmScrobbler(API_KEY, API_SECRET, get(), get()) } bind Scrobbler::class
 ```
 
+## The rest of the APIs
+
+Each scrobbler has an `api` with what its service offers beyond scrobbling, in groups. It is
+experimental, names and types may still change:
+
+```kotlin
+@OptIn(ExperimentalScrobbleApi::class)
+suspend fun loved(userName: String) {
+    when (val answer = lastFm.api.user.getLovedTracks(userName)) {
+        is LastFmAnswer.Success -> answer.body.tracks.forEach { println(it.name) }
+        is LastFmAnswer.Refused -> println("Error ${answer.code}")
+        LastFmAnswer.Unreachable -> println("No answer")
+    }
+}
+```
+
+Answers are data classes. Fields are optional where a service may leave them out.
+
+The same can be had without a scrobbler, when nothing has to be queued:
+
+```kotlin
+@OptIn(ExperimentalScrobbleApi::class)
+fun services(clientInfo: ClientInfo) {
+    val lastFm = LastFm(API_KEY, API_SECRET, clientInfo)
+    val listenBrainz = ListenBrainz(clientInfo)
+}
+```
+
+Such a one paces its requests apart from any scrobbler's, so with one at hand, take its `api`.
+
+`api.track.scrobble` and `api.users.submitListens` send without the scrobbler's queue: nothing
+that fails is kept or retried.
+
 ## Tests on the real services
 
 `./gradlew build` and `jvmTest` include tests that talk to ListenBrainz and Last.fm. They read

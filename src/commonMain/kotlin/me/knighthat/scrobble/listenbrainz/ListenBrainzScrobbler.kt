@@ -20,6 +20,7 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import me.knighthat.scrobble.BaseScrobbler
 import me.knighthat.scrobble.ClientInfo
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import me.knighthat.scrobble.ListenFailureReporter
 import me.knighthat.scrobble.NetworkStatus
 import me.knighthat.scrobble.ScrobbleStorage
@@ -29,6 +30,7 @@ import me.knighthat.scrobble.defaultScope
 import kotlin.time.TimeSource
 
 /** ListenBrainz, signed in to with the user token from the user's settings page there. */
+@OptIn(ExperimentalScrobbleApi::class)
 class ListenBrainzScrobbler internal constructor(
     private val client: ListenBrainzClient,
     storage: ScrobbleStorage,
@@ -69,6 +71,10 @@ class ListenBrainzScrobbler internal constructor(
         TimeSource.Monotonic,
         network,
     )
+
+    /** The rest of ListenBrainz's API. It shares the scrobbler's pace and rate limit. */
+    @ExperimentalScrobbleApi
+    val api: ListenBrainz = ListenBrainzImpl(client)
 
     override suspend fun check(token: String): SignInResult =
         when (val check = client.validateToken(token)) {

@@ -25,6 +25,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import me.knighthat.scrobble.ClientInfo
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.Test
@@ -33,6 +34,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
+@OptIn(ExperimentalScrobbleApi::class)
 class LastFmClientTest {
 
     private val requests = mutableListOf<HttpRequestData>()

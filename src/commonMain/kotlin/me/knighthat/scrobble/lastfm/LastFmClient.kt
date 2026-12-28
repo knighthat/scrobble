@@ -40,6 +40,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.knighthat.scrobble.ClientInfo
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import me.knighthat.scrobble.identify
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
@@ -115,36 +116,6 @@ internal sealed interface LastFmResult {
     data class Refused(val code: Int) : LastFmResult
 }
 
-/** What Last.fm answered to a method whose answer isn't read into a type. */
-internal sealed interface LastFmAnswer {
-
-    /** @property body the answer as Last.fm gave it */
-    data class Success(val body: JsonObject) : LastFmAnswer
-
-    /** Last.fm answered with the error [code] (its own or the HTTP status), or something unreadable. */
-    data class Refused(val code: Int) : LastFmAnswer
-
-    /** No answer came. */
-    data object Unreachable : LastFmAnswer
-}
-
-/** The time a user's top lists are counted over. */
-internal enum class LastFmPeriod(val value: String) {
-    Overall("overall"),
-    Week("7day"),
-    Month("1month"),
-    Quarter("3month"),
-    HalfYear("6month"),
-    Year("12month"),
-}
-
-/** What a user's personal tag was put on. */
-internal enum class LastFmTaggingType(val value: String) {
-    Artist("artist"),
-    Album("album"),
-    Track("track"),
-}
-
 /**
  * Last.fm's API. What anyone may read is asked with an unsigned `GET`, as Last.fm answers some of
  * it wrongly to a `POST`. The rest is a signed `POST`, so no session key, password or token is in
@@ -154,6 +125,7 @@ internal enum class LastFmTaggingType(val value: String) {
  * @param apiKey the app's API account, with [secret]
  * @param clientInfo the app, named in every request
  */
+@OptIn(ExperimentalScrobbleApi::class)
 internal class LastFmClient(
     private val client: HttpClient,
     private val apiKey: String,
@@ -254,7 +226,7 @@ internal class LastFmClient(
     // region Auth
 
     /** A token the user has yet to let in, for [session]. */
-    suspend fun token(): LastFmAnswer =
+    suspend fun token(): LastFmAnswer<JsonObject> =
         ask("auth.getToken")
 
     // endregion
@@ -268,7 +240,7 @@ internal class LastFmClient(
         autocorrect: Boolean? = null,
         username: String? = null,
         lang: String? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null && album != null, mbid)
 
         return ask(
@@ -290,7 +262,7 @@ internal class LastFmClient(
         user: String? = null,
         sessionKey: String? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null && album != null, mbid)
         require(user != null || sessionKey != null) { "Whose tags?" }
 
@@ -311,7 +283,7 @@ internal class LastFmClient(
         album: String? = null,
         mbid: String? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null && album != null, mbid)
 
         return ask(
@@ -327,7 +299,7 @@ internal class LastFmClient(
         album: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "album.search",
             "album" to album,
@@ -341,7 +313,7 @@ internal class LastFmClient(
         artist: String,
         album: String,
         tags: List<String>,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "album.addTags",
             "sk" to sessionKey,
@@ -356,7 +328,7 @@ internal class LastFmClient(
         artist: String,
         album: String,
         tag: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "album.removeTag",
             "sk" to sessionKey,
@@ -375,7 +347,7 @@ internal class LastFmClient(
         autocorrect: Boolean? = null,
         username: String? = null,
         lang: String? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null, mbid)
 
         return ask(
@@ -390,7 +362,7 @@ internal class LastFmClient(
 
     suspend fun artistCorrection(
         artist: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "artist.getCorrection",
             "artist" to artist,
@@ -401,7 +373,7 @@ internal class LastFmClient(
         mbid: String? = null,
         limit: Int? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null, mbid)
 
         return ask(
@@ -420,7 +392,7 @@ internal class LastFmClient(
         user: String? = null,
         sessionKey: String? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null, mbid)
         require(user != null || sessionKey != null) { "Whose tags?" }
 
@@ -439,7 +411,7 @@ internal class LastFmClient(
         artist: String? = null,
         mbid: String? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null, mbid)
 
         return ask(
@@ -456,7 +428,7 @@ internal class LastFmClient(
         limit: Int? = null,
         page: Int? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null, mbid)
 
         return ask(
@@ -475,7 +447,7 @@ internal class LastFmClient(
         limit: Int? = null,
         page: Int? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null, mbid)
 
         return ask(
@@ -492,7 +464,7 @@ internal class LastFmClient(
         artist: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "artist.search",
             "artist" to artist,
@@ -505,7 +477,7 @@ internal class LastFmClient(
         sessionKey: String,
         artist: String,
         tags: List<String>,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "artist.addTags",
             "sk" to sessionKey,
@@ -518,7 +490,7 @@ internal class LastFmClient(
         sessionKey: String,
         artist: String,
         tag: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "artist.removeTag",
             "sk" to sessionKey,
@@ -533,7 +505,7 @@ internal class LastFmClient(
     suspend fun chartTopArtists(
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "chart.getTopArtists",
             "limit" to limit,
@@ -543,7 +515,7 @@ internal class LastFmClient(
     suspend fun chartTopTracks(
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "chart.getTopTracks",
             "limit" to limit,
@@ -553,7 +525,7 @@ internal class LastFmClient(
     suspend fun chartTopTags(
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "chart.getTopTags",
             "limit" to limit,
@@ -569,7 +541,7 @@ internal class LastFmClient(
         country: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "geo.getTopArtists",
             "country" to country,
@@ -583,7 +555,7 @@ internal class LastFmClient(
         location: String? = null,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "geo.getTopTracks",
             "country" to country,
@@ -600,7 +572,7 @@ internal class LastFmClient(
         user: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "library.getArtists",
             "user" to user,
@@ -615,7 +587,7 @@ internal class LastFmClient(
     suspend fun tagInfo(
         tag: String,
         lang: String? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "tag.getInfo",
             "tag" to tag,
@@ -624,7 +596,7 @@ internal class LastFmClient(
 
     suspend fun similarTags(
         tag: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "tag.getSimilar",
             "tag" to tag,
@@ -634,7 +606,7 @@ internal class LastFmClient(
         tag: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "tag.getTopAlbums",
             "tag" to tag,
@@ -646,7 +618,7 @@ internal class LastFmClient(
         tag: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "tag.getTopArtists",
             "tag" to tag,
@@ -658,7 +630,7 @@ internal class LastFmClient(
         tag: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "tag.getTopTracks",
             "tag" to tag,
@@ -667,12 +639,12 @@ internal class LastFmClient(
         )
 
     /** The most used tags of all. */
-    suspend fun topTags(): LastFmAnswer =
+    suspend fun topTags(): LastFmAnswer<JsonObject> =
         ask("tag.getTopTags")
 
     suspend fun tagWeeklyChartList(
         tag: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "tag.getWeeklyChartList",
             "tag" to tag,
@@ -681,6 +653,36 @@ internal class LastFmClient(
     // endregion
 
     // region Track
+    /** [scrobble] for the API, answering like the other methods. */
+    suspend fun scrobbleAll(sessionKey: String, tracks: List<LastFmTrack>): LastFmAnswer<JsonObject> {
+        require(tracks.size in 1..MAX_SCROBBLES) { "${tracks.size} songs can't be scrobbled at once" }
+
+        val values = buildMap {
+            put("sk", sessionKey)
+            tracks.forEachIndexed { index, track ->
+                val startedAt = requireNotNull(track.startedAt) { "A scrobble needs its time" }
+                putTrack(track, suffix = "[$index]")
+                put("timestamp[$index]", startedAt.epochSeconds.toString())
+            }
+        }
+        return ask("track.scrobble", *values.toList().toTypedArray())
+    }
+    /** [updateNowPlaying] for the API, answering like the other methods. */
+    suspend fun nowPlaying(
+        sessionKey: String,
+        artist: String,
+        track: String,
+        album: String? = null,
+        duration: Duration? = null,
+    ): LastFmAnswer<JsonObject> =
+        ask(
+            "track.updateNowPlaying",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "track" to track,
+            "album" to album,
+            "duration" to duration?.inWholeSeconds,
+        )
 
     suspend fun trackInfo(
         artist: String? = null,
@@ -688,7 +690,7 @@ internal class LastFmClient(
         mbid: String? = null,
         autocorrect: Boolean? = null,
         username: String? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null && track != null, mbid)
 
         return ask(
@@ -704,7 +706,7 @@ internal class LastFmClient(
     suspend fun trackCorrection(
         artist: String,
         track: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "track.getCorrection",
             "artist" to artist,
@@ -717,7 +719,7 @@ internal class LastFmClient(
         mbid: String? = null,
         limit: Int? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null && track != null, mbid)
 
         return ask(
@@ -738,7 +740,7 @@ internal class LastFmClient(
         user: String? = null,
         sessionKey: String? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null && track != null, mbid)
         require(user != null || sessionKey != null) { "Whose tags?" }
 
@@ -759,7 +761,7 @@ internal class LastFmClient(
         track: String? = null,
         mbid: String? = null,
         autocorrect: Boolean? = null,
-    ): LastFmAnswer {
+    ): LastFmAnswer<JsonObject> {
         requireNamed(artist != null && track != null, mbid)
 
         return ask(
@@ -776,7 +778,7 @@ internal class LastFmClient(
         artist: String? = null,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "track.search",
             "track" to track,
@@ -789,7 +791,7 @@ internal class LastFmClient(
         sessionKey: String,
         artist: String,
         track: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "track.love",
             "sk" to sessionKey,
@@ -801,7 +803,7 @@ internal class LastFmClient(
         sessionKey: String,
         artist: String,
         track: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "track.unlove",
             "sk" to sessionKey,
@@ -815,7 +817,7 @@ internal class LastFmClient(
         artist: String,
         track: String,
         tags: List<String>,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "track.addTags",
             "sk" to sessionKey,
@@ -830,7 +832,7 @@ internal class LastFmClient(
         artist: String,
         track: String,
         tag: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "track.removeTag",
             "sk" to sessionKey,
@@ -845,7 +847,7 @@ internal class LastFmClient(
 
     suspend fun userInfo(
         user: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getInfo",
             "user" to user,
@@ -856,7 +858,7 @@ internal class LastFmClient(
         recentTracks: Boolean? = null,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getFriends",
             "user" to user,
@@ -869,7 +871,7 @@ internal class LastFmClient(
         user: String,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getLovedTracks",
             "user" to user,
@@ -884,7 +886,7 @@ internal class LastFmClient(
         type: LastFmTaggingType,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getPersonalTags",
             "user" to user,
@@ -901,7 +903,7 @@ internal class LastFmClient(
         extended: Boolean? = null,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getRecentTracks",
             "user" to user,
@@ -917,7 +919,7 @@ internal class LastFmClient(
         period: LastFmPeriod? = null,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getTopArtists",
             "user" to user,
@@ -931,7 +933,7 @@ internal class LastFmClient(
         period: LastFmPeriod? = null,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getTopAlbums",
             "user" to user,
@@ -945,7 +947,7 @@ internal class LastFmClient(
         period: LastFmPeriod? = null,
         limit: Int? = null,
         page: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getTopTracks",
             "user" to user,
@@ -957,7 +959,7 @@ internal class LastFmClient(
     suspend fun userTopTags(
         user: String,
         limit: Int? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getTopTags",
             "user" to user,
@@ -966,7 +968,7 @@ internal class LastFmClient(
 
     suspend fun weeklyChartList(
         user: String,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getWeeklyChartList",
             "user" to user,
@@ -977,7 +979,7 @@ internal class LastFmClient(
         user: String,
         from: Instant? = null,
         to: Instant? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getWeeklyArtistChart",
             "user" to user,
@@ -990,7 +992,7 @@ internal class LastFmClient(
         user: String,
         from: Instant? = null,
         to: Instant? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getWeeklyAlbumChart",
             "user" to user,
@@ -1003,7 +1005,7 @@ internal class LastFmClient(
         user: String,
         from: Instant? = null,
         to: Instant? = null,
-    ): LastFmAnswer =
+    ): LastFmAnswer<JsonObject> =
         ask(
             "user.getWeeklyTrackChart",
             "user" to user,
@@ -1025,7 +1027,7 @@ internal class LastFmClient(
      * Calls [method] with those of [values] that aren't `null`, written the way Last.fm reads
      * them.
      */
-    private suspend fun ask(method: String, vararg values: Pair<String, Any?>): LastFmAnswer =
+    private suspend fun ask(method: String, vararg values: Pair<String, Any?>): LastFmAnswer<JsonObject> =
         try {
             val given = buildMap {
                 values.forEach { [name, value] ->

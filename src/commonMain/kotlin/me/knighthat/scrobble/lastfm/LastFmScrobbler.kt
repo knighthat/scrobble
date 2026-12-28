@@ -20,6 +20,7 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import me.knighthat.scrobble.BaseScrobbler
 import me.knighthat.scrobble.ClientInfo
+import me.knighthat.scrobble.ExperimentalScrobbleApi
 import me.knighthat.scrobble.ListenFailureReporter
 import me.knighthat.scrobble.NetworkStatus
 import me.knighthat.scrobble.ScrobbleStorage
@@ -38,6 +39,7 @@ private val BAD_TOKEN_CODES = setOf(4, 9, 14)
  * [signIn] asks Last.fm whose the key is. For a key that can't be asked, there is [signIn] with
  * the name too.
  */
+@OptIn(ExperimentalScrobbleApi::class)
 class LastFmScrobbler internal constructor(
     private val client: LastFmClient,
     storage: ScrobbleStorage,
@@ -81,6 +83,10 @@ class LastFmScrobbler internal constructor(
         TimeSource.Monotonic,
         network,
     )
+
+    /** The rest of Last.fm's API. It shares the scrobbler's pace of one request at a time. */
+    @ExperimentalScrobbleApi
+    val api: LastFm = LastFmImpl(client)
 
     /** The page to open for signing in, which then sends the browser to [callback] with a token. */
     fun authorizeUrl(callback: String): String = client.authorizeUrl(callback)
