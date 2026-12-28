@@ -6,3 +6,4 @@
 .kotlin/
 build/
 local.properties
+.ignore.d/

@@ -18,7 +18,10 @@ package me.knighthat.scrobble.lastfm
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.retry
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.forms.FormDataContent
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -112,9 +115,40 @@ internal sealed interface LastFmResult {
     data class Refused(val code: Int) : LastFmResult
 }
 
+/** What Last.fm answered to a method whose answer isn't read into a type. */
+internal sealed interface LastFmAnswer {
+
+    /** @property body the answer as Last.fm gave it */
+    data class Success(val body: JsonObject) : LastFmAnswer
+
+    /** Last.fm answered with the error [code] (its own or the HTTP status), or something unreadable. */
+    data class Refused(val code: Int) : LastFmAnswer
+
+    /** No answer came. */
+    data object Unreachable : LastFmAnswer
+}
+
+/** The time a user's top lists are counted over. */
+internal enum class LastFmPeriod(val value: String) {
+    Overall("overall"),
+    Week("7day"),
+    Month("1month"),
+    Quarter("3month"),
+    HalfYear("6month"),
+    Year("12month"),
+}
+
+/** What a user's personal tag was put on. */
+internal enum class LastFmTaggingType(val value: String) {
+    Artist("artist"),
+    Album("album"),
+    Track("track"),
+}
+
 /**
- * Last.fm's API, as far as scrobbling needs it. Every request is a signed `POST`, so nothing
- * secret is in an address. Requests go one at a time, at least [minInterval] apart.
+ * Last.fm's API. What anyone may read is asked with an unsigned `GET`, as Last.fm answers some of
+ * it wrongly to a `POST`. The rest is a signed `POST`, so no session key, password or token is in
+ * an address. Requests go one at a time, at least [minInterval] apart.
  *
  * @param client sends the requests, the client doesn't retry them
  * @param apiKey the app's API account, with [secret]
@@ -146,8 +180,18 @@ internal class LastFmClient(
 
     /** Trades [token], from the page of [authorizeUrl], for the user's session. */
     suspend fun session(token: String): SessionResult =
+        newSession("auth.getSession", mapOf("token" to token))
+
+    /**
+     * Signs in with the user's name and password, for apps that can't open a browser. Neither is
+     * kept.
+     */
+    suspend fun mobileSession(userName: String, password: String): SessionResult =
+        newSession("auth.getMobileSession", mapOf("username" to userName, "password" to password))
+
+    private suspend fun newSession(method: String, values: Map<String, String>): SessionResult =
         try {
-            val answer = call("auth.getSession", mapOf("token" to token))
+            val answer = call(method, values)
             val session = answer.body?.get("session")?.jsonObject
             val name = session?.get("name")?.jsonPrimitive?.contentOrNull
             val key = session?.get("key")?.jsonPrimitive?.contentOrNull
@@ -207,6 +251,807 @@ internal class LastFmClient(
         )
     }
 
+    // region Auth
+
+    /** A token the user has yet to let in, for [session]. */
+    suspend fun token(): LastFmAnswer =
+        ask("auth.getToken")
+
+    // endregion
+
+    // region Album
+
+    suspend fun albumInfo(
+        artist: String? = null,
+        album: String? = null,
+        mbid: String? = null,
+        autocorrect: Boolean? = null,
+        username: String? = null,
+        lang: String? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null && album != null, mbid)
+
+        return ask(
+            "album.getInfo",
+            "artist" to artist,
+            "album" to album,
+            "mbid" to mbid,
+            "autocorrect" to autocorrect,
+            "username" to username,
+            "lang" to lang,
+        )
+    }
+
+    /** The tags one user put on the album, either [user] or the one of [sessionKey]. */
+    suspend fun albumTags(
+        artist: String? = null,
+        album: String? = null,
+        mbid: String? = null,
+        user: String? = null,
+        sessionKey: String? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null && album != null, mbid)
+        require(user != null || sessionKey != null) { "Whose tags?" }
+
+        return ask(
+            "album.getTags",
+            "artist" to artist,
+            "album" to album,
+            "mbid" to mbid,
+            "user" to user,
+            "sk" to sessionKey,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    /** The most used tags of the album. */
+    suspend fun albumTopTags(
+        artist: String? = null,
+        album: String? = null,
+        mbid: String? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null && album != null, mbid)
+
+        return ask(
+            "album.getTopTags",
+            "artist" to artist,
+            "album" to album,
+            "mbid" to mbid,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    suspend fun searchAlbums(
+        album: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "album.search",
+            "album" to album,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    /** Puts [tags], 10 at most, on the album for the user of [sessionKey]. */
+    suspend fun albumAddTags(
+        sessionKey: String,
+        artist: String,
+        album: String,
+        tags: List<String>,
+    ): LastFmAnswer =
+        ask(
+            "album.addTags",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "album" to album,
+            "tags" to joinTags(tags),
+        )
+
+    /** Takes the user's [tag] off the album. */
+    suspend fun albumRemoveTag(
+        sessionKey: String,
+        artist: String,
+        album: String,
+        tag: String,
+    ): LastFmAnswer =
+        ask(
+            "album.removeTag",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "album" to album,
+            "tag" to tag,
+        )
+
+    // endregion
+
+    // region Artist
+
+    suspend fun artistInfo(
+        artist: String? = null,
+        mbid: String? = null,
+        autocorrect: Boolean? = null,
+        username: String? = null,
+        lang: String? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null, mbid)
+
+        return ask(
+            "artist.getInfo",
+            "artist" to artist,
+            "mbid" to mbid,
+            "autocorrect" to autocorrect,
+            "username" to username,
+            "lang" to lang,
+        )
+    }
+
+    suspend fun artistCorrection(
+        artist: String,
+    ): LastFmAnswer =
+        ask(
+            "artist.getCorrection",
+            "artist" to artist,
+        )
+
+    suspend fun similarArtists(
+        artist: String? = null,
+        mbid: String? = null,
+        limit: Int? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null, mbid)
+
+        return ask(
+            "artist.getSimilar",
+            "artist" to artist,
+            "mbid" to mbid,
+            "limit" to limit,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    /** The tags one user put on the artist, either [user] or the one of [sessionKey]. */
+    suspend fun artistTags(
+        artist: String? = null,
+        mbid: String? = null,
+        user: String? = null,
+        sessionKey: String? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null, mbid)
+        require(user != null || sessionKey != null) { "Whose tags?" }
+
+        return ask(
+            "artist.getTags",
+            "artist" to artist,
+            "mbid" to mbid,
+            "user" to user,
+            "sk" to sessionKey,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    /** The most used tags of the artist. */
+    suspend fun artistTopTags(
+        artist: String? = null,
+        mbid: String? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null, mbid)
+
+        return ask(
+            "artist.getTopTags",
+            "artist" to artist,
+            "mbid" to mbid,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    suspend fun artistTopAlbums(
+        artist: String? = null,
+        mbid: String? = null,
+        limit: Int? = null,
+        page: Int? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null, mbid)
+
+        return ask(
+            "artist.getTopAlbums",
+            "artist" to artist,
+            "mbid" to mbid,
+            "limit" to limit,
+            "page" to page,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    suspend fun artistTopTracks(
+        artist: String? = null,
+        mbid: String? = null,
+        limit: Int? = null,
+        page: Int? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null, mbid)
+
+        return ask(
+            "artist.getTopTracks",
+            "artist" to artist,
+            "mbid" to mbid,
+            "limit" to limit,
+            "page" to page,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    suspend fun searchArtists(
+        artist: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "artist.search",
+            "artist" to artist,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    /** Puts [tags], 10 at most, on the artist for the user of [sessionKey]. */
+    suspend fun artistAddTags(
+        sessionKey: String,
+        artist: String,
+        tags: List<String>,
+    ): LastFmAnswer =
+        ask(
+            "artist.addTags",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "tags" to joinTags(tags),
+        )
+
+    /** Takes the user's [tag] off the artist. */
+    suspend fun artistRemoveTag(
+        sessionKey: String,
+        artist: String,
+        tag: String,
+    ): LastFmAnswer =
+        ask(
+            "artist.removeTag",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "tag" to tag,
+        )
+
+    // endregion
+
+    // region Chart
+
+    suspend fun chartTopArtists(
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "chart.getTopArtists",
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun chartTopTracks(
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "chart.getTopTracks",
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun chartTopTags(
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "chart.getTopTags",
+            "limit" to limit,
+            "page" to page,
+        )
+
+    // endregion
+
+    // region Geo
+
+    /** @param country its name in ISO 3166-1, like "Spain" */
+    suspend fun countryTopArtists(
+        country: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "geo.getTopArtists",
+            "country" to country,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    /** @param location a metro in [country] */
+    suspend fun countryTopTracks(
+        country: String,
+        location: String? = null,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "geo.getTopTracks",
+            "country" to country,
+            "location" to location,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    // endregion
+
+    // region Library
+
+    suspend fun libraryArtists(
+        user: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "library.getArtists",
+            "user" to user,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    // endregion
+
+    // region Tag
+
+    suspend fun tagInfo(
+        tag: String,
+        lang: String? = null,
+    ): LastFmAnswer =
+        ask(
+            "tag.getInfo",
+            "tag" to tag,
+            "lang" to lang,
+        )
+
+    suspend fun similarTags(
+        tag: String,
+    ): LastFmAnswer =
+        ask(
+            "tag.getSimilar",
+            "tag" to tag,
+        )
+
+    suspend fun tagTopAlbums(
+        tag: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "tag.getTopAlbums",
+            "tag" to tag,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun tagTopArtists(
+        tag: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "tag.getTopArtists",
+            "tag" to tag,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun tagTopTracks(
+        tag: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "tag.getTopTracks",
+            "tag" to tag,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    /** The most used tags of all. */
+    suspend fun topTags(): LastFmAnswer =
+        ask("tag.getTopTags")
+
+    suspend fun tagWeeklyChartList(
+        tag: String,
+    ): LastFmAnswer =
+        ask(
+            "tag.getWeeklyChartList",
+            "tag" to tag,
+        )
+
+    // endregion
+
+    // region Track
+
+    suspend fun trackInfo(
+        artist: String? = null,
+        track: String? = null,
+        mbid: String? = null,
+        autocorrect: Boolean? = null,
+        username: String? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null && track != null, mbid)
+
+        return ask(
+            "track.getInfo",
+            "artist" to artist,
+            "track" to track,
+            "mbid" to mbid,
+            "autocorrect" to autocorrect,
+            "username" to username,
+        )
+    }
+
+    suspend fun trackCorrection(
+        artist: String,
+        track: String,
+    ): LastFmAnswer =
+        ask(
+            "track.getCorrection",
+            "artist" to artist,
+            "track" to track,
+        )
+
+    suspend fun similarTracks(
+        artist: String? = null,
+        track: String? = null,
+        mbid: String? = null,
+        limit: Int? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null && track != null, mbid)
+
+        return ask(
+            "track.getSimilar",
+            "artist" to artist,
+            "track" to track,
+            "mbid" to mbid,
+            "limit" to limit,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    /** The tags one user put on the track, either [user] or the one of [sessionKey]. */
+    suspend fun trackTags(
+        artist: String? = null,
+        track: String? = null,
+        mbid: String? = null,
+        user: String? = null,
+        sessionKey: String? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null && track != null, mbid)
+        require(user != null || sessionKey != null) { "Whose tags?" }
+
+        return ask(
+            "track.getTags",
+            "artist" to artist,
+            "track" to track,
+            "mbid" to mbid,
+            "user" to user,
+            "sk" to sessionKey,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    /** The most used tags of the track. */
+    suspend fun trackTopTags(
+        artist: String? = null,
+        track: String? = null,
+        mbid: String? = null,
+        autocorrect: Boolean? = null,
+    ): LastFmAnswer {
+        requireNamed(artist != null && track != null, mbid)
+
+        return ask(
+            "track.getTopTags",
+            "artist" to artist,
+            "track" to track,
+            "mbid" to mbid,
+            "autocorrect" to autocorrect,
+        )
+    }
+
+    suspend fun searchTracks(
+        track: String,
+        artist: String? = null,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "track.search",
+            "track" to track,
+            "artist" to artist,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun love(
+        sessionKey: String,
+        artist: String,
+        track: String,
+    ): LastFmAnswer =
+        ask(
+            "track.love",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "track" to track,
+        )
+
+    suspend fun unlove(
+        sessionKey: String,
+        artist: String,
+        track: String,
+    ): LastFmAnswer =
+        ask(
+            "track.unlove",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "track" to track,
+        )
+
+    /** Puts [tags], 10 at most, on the track for the user of [sessionKey]. */
+    suspend fun trackAddTags(
+        sessionKey: String,
+        artist: String,
+        track: String,
+        tags: List<String>,
+    ): LastFmAnswer =
+        ask(
+            "track.addTags",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "track" to track,
+            "tags" to joinTags(tags),
+        )
+
+    /** Takes the user's [tag] off the track. */
+    suspend fun trackRemoveTag(
+        sessionKey: String,
+        artist: String,
+        track: String,
+        tag: String,
+    ): LastFmAnswer =
+        ask(
+            "track.removeTag",
+            "sk" to sessionKey,
+            "artist" to artist,
+            "track" to track,
+            "tag" to tag,
+        )
+
+    // endregion
+
+    // region User
+
+    suspend fun userInfo(
+        user: String,
+    ): LastFmAnswer =
+        ask(
+            "user.getInfo",
+            "user" to user,
+        )
+
+    suspend fun friends(
+        user: String,
+        recentTracks: Boolean? = null,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getFriends",
+            "user" to user,
+            "recenttracks" to recentTracks,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun lovedTracks(
+        user: String,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getLovedTracks",
+            "user" to user,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    /** What [user] put [tag] on. */
+    suspend fun personalTags(
+        user: String,
+        tag: String,
+        type: LastFmTaggingType,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getPersonalTags",
+            "user" to user,
+            "tag" to tag,
+            "taggingtype" to type.value,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun recentTracks(
+        user: String,
+        from: Instant? = null,
+        to: Instant? = null,
+        extended: Boolean? = null,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getRecentTracks",
+            "user" to user,
+            "from" to from,
+            "to" to to,
+            "extended" to extended,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun userTopArtists(
+        user: String,
+        period: LastFmPeriod? = null,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getTopArtists",
+            "user" to user,
+            "period" to period?.value,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun userTopAlbums(
+        user: String,
+        period: LastFmPeriod? = null,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getTopAlbums",
+            "user" to user,
+            "period" to period?.value,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun userTopTracks(
+        user: String,
+        period: LastFmPeriod? = null,
+        limit: Int? = null,
+        page: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getTopTracks",
+            "user" to user,
+            "period" to period?.value,
+            "limit" to limit,
+            "page" to page,
+        )
+
+    suspend fun userTopTags(
+        user: String,
+        limit: Int? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getTopTags",
+            "user" to user,
+            "limit" to limit,
+        )
+
+    suspend fun weeklyChartList(
+        user: String,
+    ): LastFmAnswer =
+        ask(
+            "user.getWeeklyChartList",
+            "user" to user,
+        )
+
+    /** A range of [weeklyChartList], the latest without [from] and [to]. */
+    suspend fun weeklyArtistChart(
+        user: String,
+        from: Instant? = null,
+        to: Instant? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getWeeklyArtistChart",
+            "user" to user,
+            "from" to from,
+            "to" to to,
+        )
+
+    /** A range of [weeklyChartList], the latest without [from] and [to]. */
+    suspend fun weeklyAlbumChart(
+        user: String,
+        from: Instant? = null,
+        to: Instant? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getWeeklyAlbumChart",
+            "user" to user,
+            "from" to from,
+            "to" to to,
+        )
+
+    /** A range of [weeklyChartList], the latest without [from] and [to]. */
+    suspend fun weeklyTrackChart(
+        user: String,
+        from: Instant? = null,
+        to: Instant? = null,
+    ): LastFmAnswer =
+        ask(
+            "user.getWeeklyTrackChart",
+            "user" to user,
+            "from" to from,
+            "to" to to,
+        )
+
+    // endregion
+
+    private fun requireNamed(named: Boolean, mbid: String?) =
+        require(named || mbid != null) { "Neither a name nor an MBID" }
+
+    private fun joinTags(tags: List<String>): String {
+        require(tags.size in 1..MAX_TAGS) { "${tags.size} tags can't be added at once" }
+        return tags.joinToString(",")
+    }
+
+    /**
+     * Calls [method] with those of [values] that aren't `null`, written the way Last.fm reads
+     * them.
+     */
+    private suspend fun ask(method: String, vararg values: Pair<String, Any?>): LastFmAnswer =
+        try {
+            val given = buildMap {
+                values.forEach { [name, value] ->
+                    when (value) {
+                        null -> {}
+                        is Boolean -> put(name, if (value) "1" else "0")
+                        is Instant -> put(name, value.epochSeconds.toString())
+                        else -> put(name, value.toString())
+                    }
+                }
+            }
+            val isPublic = !method.startsWith("auth.") && "sk" !in given &&
+                    (".get" in method || method.endsWith(".search"))
+            val answer = call(method, given, isPublic)
+            val body = answer.body
+            if (answer.errorCode == null && answer.isSuccess && body != null)
+                LastFmAnswer.Success(body)
+            else
+                LastFmAnswer.Refused(answer.errorCode ?: answer.status)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LOGGER.warn("Couldn't call $method", e)
+            LastFmAnswer.Unreachable
+        }
+
     private fun MutableMap<String, String>.putTrack(track: LastFmTrack, suffix: String) {
         put("artist$suffix", track.artist)
         put("track$suffix", track.title)
@@ -261,32 +1106,48 @@ internal class LastFmClient(
             body?.get("error")?.let { runCatching { it.jsonPrimitive.intOrNull }.getOrNull() }
     }
 
-    private suspend fun call(method: String, values: Map<String, String>): Answer = lock.withLock {
+    private suspend fun call(
+        method: String,
+        values: Map<String, String>,
+        isPublic: Boolean = false,
+    ): Answer = lock.withLock {
         nextRequest?.let { delay(-it.elapsedNow()) }
         nextRequest = timeSource.markNow() + minInterval
 
         val signed = values + mapOf("method" to method, "api_key" to apiKey)
-        val response = client.post(API_URL) {
-            identify(clientInfo)
-            // The caller tries again later on its own
-            retry { noRetry() }
-            setBody(
-                FormDataContent(
-                    parameters {
-                        signed.forEach { [name, value] -> append(name, value) }
-                        append("api_sig", signature(signed))
-                        // Not part of the signature
-                        append("format", "json")
-                    }
-                )
-            )
-        }
+        val response =
+            if (isPublic)
+                client.get(API_URL) {
+                    prepare()
+                    signed.forEach { [name, value] -> parameter(name, value) }
+                    parameter("format", "json")
+                }
+            else
+                client.post(API_URL) {
+                    prepare()
+                    setBody(
+                        FormDataContent(
+                            parameters {
+                                signed.forEach { [name, value] -> append(name, value) }
+                                append("api_sig", signature(signed))
+                                // Not part of the signature
+                                append("format", "json")
+                            }
+                        )
+                    )
+                }
         val text = response.bodyAsText()
         Answer(
             status = response.status.value,
             isSuccess = response.status.isSuccess(),
             body = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull(),
         )
+    }
+
+    private fun HttpRequestBuilder.prepare() {
+        identify(clientInfo)
+        // The caller tries again later on its own
+        retry { noRetry() }
     }
 
     /** Every value after its name, the names in order, then the secret, hashed. */
@@ -300,5 +1161,8 @@ internal class LastFmClient(
 
         /** Most songs one request scrobbles. */
         const val MAX_SCROBBLES = 50
+
+        /** Most tags one request adds. */
+        const val MAX_TAGS = 10
     }
 }

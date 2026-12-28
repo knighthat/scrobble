@@ -58,6 +58,10 @@ class LastFmClientTest {
 
     private fun form(request: HttpRequestData) = (request.body as FormDataContent).formData
 
+    /** What was sent, in the address of a `GET` or the form of a `POST`. */
+    private fun sent(request: HttpRequestData) =
+        if (request.method == HttpMethod.Get) request.url.parameters else form(request)
+
     @Test
     fun theSignInPageCarriesTheKeyAndTheCallback() {
         assertEquals(
@@ -139,6 +143,129 @@ class LastFmClientTest {
         val client = client("<html>Sign in to the Wi-Fi</html>")
 
         assertEquals(LastFmResult.Refused(200), client.scrobble("sk", listOf(track)))
+    }
+
+    @Test
+    fun everyMethodIsCalledByItsName() = runTest {
+        val client = client("{}")
+        val calls = listOf(
+            "auth.getToken" to suspend { client.token() },
+            "album.getInfo" to suspend { client.albumInfo(artist = "artist", album = "album") },
+            "album.getTags" to suspend { client.albumTags(artist = "artist", album = "album", user = "user") },
+            "album.getTopTags" to suspend { client.albumTopTags(artist = "artist", album = "album") },
+            "album.search" to suspend { client.searchAlbums(album = "album") },
+            "album.addTags" to suspend { client.albumAddTags(sessionKey = "sessionKey", artist = "artist", album = "album", tags = listOf("a", "b")) },
+            "album.removeTag" to suspend { client.albumRemoveTag(sessionKey = "sessionKey", artist = "artist", album = "album", tag = "tag") },
+            "artist.getInfo" to suspend { client.artistInfo(artist = "artist") },
+            "artist.getCorrection" to suspend { client.artistCorrection(artist = "artist") },
+            "artist.getSimilar" to suspend { client.similarArtists(artist = "artist") },
+            "artist.getTags" to suspend { client.artistTags(artist = "artist", user = "user") },
+            "artist.getTopTags" to suspend { client.artistTopTags(artist = "artist") },
+            "artist.getTopAlbums" to suspend { client.artistTopAlbums(artist = "artist") },
+            "artist.getTopTracks" to suspend { client.artistTopTracks(artist = "artist") },
+            "artist.search" to suspend { client.searchArtists(artist = "artist") },
+            "artist.addTags" to suspend { client.artistAddTags(sessionKey = "sessionKey", artist = "artist", tags = listOf("a", "b")) },
+            "artist.removeTag" to suspend { client.artistRemoveTag(sessionKey = "sessionKey", artist = "artist", tag = "tag") },
+            "chart.getTopArtists" to suspend { client.chartTopArtists() },
+            "chart.getTopTracks" to suspend { client.chartTopTracks() },
+            "chart.getTopTags" to suspend { client.chartTopTags() },
+            "geo.getTopArtists" to suspend { client.countryTopArtists(country = "country") },
+            "geo.getTopTracks" to suspend { client.countryTopTracks(country = "country") },
+            "library.getArtists" to suspend { client.libraryArtists(user = "user") },
+            "tag.getInfo" to suspend { client.tagInfo(tag = "tag") },
+            "tag.getSimilar" to suspend { client.similarTags(tag = "tag") },
+            "tag.getTopAlbums" to suspend { client.tagTopAlbums(tag = "tag") },
+            "tag.getTopArtists" to suspend { client.tagTopArtists(tag = "tag") },
+            "tag.getTopTracks" to suspend { client.tagTopTracks(tag = "tag") },
+            "tag.getTopTags" to suspend { client.topTags() },
+            "tag.getWeeklyChartList" to suspend { client.tagWeeklyChartList(tag = "tag") },
+            "track.getInfo" to suspend { client.trackInfo(artist = "artist", track = "track") },
+            "track.getCorrection" to suspend { client.trackCorrection(artist = "artist", track = "track") },
+            "track.getSimilar" to suspend { client.similarTracks(artist = "artist", track = "track") },
+            "track.getTags" to suspend { client.trackTags(artist = "artist", track = "track", user = "user") },
+            "track.getTopTags" to suspend { client.trackTopTags(artist = "artist", track = "track") },
+            "track.search" to suspend { client.searchTracks(track = "track") },
+            "track.love" to suspend { client.love(sessionKey = "sessionKey", artist = "artist", track = "track") },
+            "track.unlove" to suspend { client.unlove(sessionKey = "sessionKey", artist = "artist", track = "track") },
+            "track.addTags" to suspend { client.trackAddTags(sessionKey = "sessionKey", artist = "artist", track = "track", tags = listOf("a", "b")) },
+            "track.removeTag" to suspend { client.trackRemoveTag(sessionKey = "sessionKey", artist = "artist", track = "track", tag = "tag") },
+            "user.getInfo" to suspend { client.userInfo(user = "user") },
+            "user.getFriends" to suspend { client.friends(user = "user") },
+            "user.getLovedTracks" to suspend { client.lovedTracks(user = "user") },
+            "user.getPersonalTags" to suspend { client.personalTags(user = "user", tag = "tag", type = LastFmTaggingType.Artist) },
+            "user.getRecentTracks" to suspend { client.recentTracks(user = "user") },
+            "user.getTopArtists" to suspend { client.userTopArtists(user = "user") },
+            "user.getTopAlbums" to suspend { client.userTopAlbums(user = "user") },
+            "user.getTopTracks" to suspend { client.userTopTracks(user = "user") },
+            "user.getTopTags" to suspend { client.userTopTags(user = "user") },
+            "user.getWeeklyChartList" to suspend { client.weeklyChartList(user = "user") },
+            "user.getWeeklyArtistChart" to suspend { client.weeklyArtistChart(user = "user") },
+            "user.getWeeklyAlbumChart" to suspend { client.weeklyAlbumChart(user = "user") },
+            "user.getWeeklyTrackChart" to suspend { client.weeklyTrackChart(user = "user") },
+        )
+
+        for ([method, call] in calls) {
+            assertTrue(call() is LastFmAnswer.Success, method)
+            assertEquals(method, sent(requests.last())["method"])
+        }
+    }
+
+    @Test
+    fun whatAnyoneMayReadIsAGetWithOnlyWhatIsGiven() = runTest {
+        val client = client("{}")
+
+        client.recentTracks("coast", from = Instant.fromEpochSeconds(1_700_000_000), extended = true)
+
+        val request = requests.single()
+        assertEquals(HttpMethod.Get, request.method)
+        val sent = request.url.parameters
+        assertEquals("1700000000", sent["from"])
+        assertEquals("1", sent["extended"])
+        assertEquals(null, sent["to"])
+        assertEquals(null, sent["api_sig"])
+    }
+
+    @Test
+    fun aSessionKeyIsNeverInAnAddress() = runTest {
+        val client = client("{}")
+
+        client.trackTags("Neon Coast", "Aurora", sessionKey = "sk")
+        client.love("sk", "Neon Coast", "Aurora")
+
+        for (request in requests) {
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals(null, request.url.parameters["sk"])
+            assertEquals("sk", form(request)["sk"])
+        }
+    }
+
+    @Test
+    fun tagsGoAsOneText() = runTest {
+        val client = client("{}")
+
+        client.trackAddTags("sk", "Neon Coast", "Aurora", listOf("pop", "night"))
+
+        assertEquals("pop,night", form(requests.single())["tags"])
+        assertFailsWith<IllegalArgumentException> {
+            client.trackAddTags("sk", "Neon Coast", "Aurora", List(11) { "pop" })
+        }
+    }
+
+    @Test
+    fun anErrorToAMethodSaysItsCode() = runTest {
+        val client = client("""{"error":10,"message":""}""", HttpStatusCode.Forbidden)
+
+        assertEquals(LastFmAnswer.Refused(10), client.topTags())
+    }
+
+    @Test
+    fun aPasswordIsTradedForASession() = runTest {
+        val client = client("""{"session":{"name":"coast","key":"abc"}}""")
+
+        val result = client.mobileSession("coast", "password") as SessionResult.Signed
+
+        assertEquals("abc", result.key)
+        assertEquals("auth.getMobileSession", form(requests.single())["method"])
     }
 
     @Test
